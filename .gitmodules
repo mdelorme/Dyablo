@@ -12,3 +12,6 @@
 [submodule "external/units"]
 	path = external/units
 	url = https://github.com/LLNL/units.git
+[submodule "external/kokkos-fft"]
+	path = external/kokkos-fft
+	url = https://github.com/kokkos/kokkos-fft.git
