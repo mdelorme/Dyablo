@@ -9,6 +9,7 @@ using complex_t = Kokkos::complex<real_t>;
 
 namespace dyablo{
 
+
 class SourceUpdate_Turbulent_Forcing : public SourceUpdate
 {
 private:
@@ -17,15 +18,17 @@ private:
   // Size of the uniform grid for the FFT
   size_t grid_size;
   // Correlation time for the OU process
-  real_t T_corr;
+  real_t T_driv;
 
   real_t xmin, ymin, zmin;
   real_t xmax, ymax, zmax;
 
-  // Force field in real space
-  Kokkos::View<real_t****> force_field;
   // Force field in Fourier space
   Kokkos::View<complex_t****> force_field_k;
+  Kokkos::View<complex_t****> wiener_process;
+
+  // Random number generator
+  Kokkos::Random_XorShift64_Pool<execution_space> random_pool;
 
 public:
   SourceUpdate_Turbulent_Forcing(
@@ -35,7 +38,7 @@ public:
   : foreach_cell(foreach_cell),
     ndim(configMap.getValue<int>("mesh", "ndim", 3)),
     grid_size(configMap.getValue<size_t>("turbulent_forcing", "grid_size", 64)),
-    T_corr(configMap.getValue<real_t>("turbulent_forcing", "T_corr", 1.0)),
+    T_driv(configMap.getValue<real_t>("turbulent_forcing", "T_driv", 1.0)),
     xmin(configMap.getValue<real_t>("mesh", "xmin", 0.0)),
     ymin(configMap.getValue<real_t>("mesh", "ymin", 0.0)),
     zmin(configMap.getValue<real_t>("mesh", "zmin", 0.0)),
@@ -43,7 +46,6 @@ public:
     ymax(configMap.getValue<real_t>("mesh", "ymax", 1.0)),
     zmax(configMap.getValue<real_t>("mesh", "zmax", 1.0)),
 
-    force_field("force_field", ndim, grid_size, grid_size, grid_size),
     force_field_k([](int ndim, size_t grid_size) {
       size_t nkx, nky, nkz;
       if (ndim == 1) {
@@ -61,12 +63,16 @@ public:
       }
 
       return Kokkos::View<complex_t****>("force_field_k", ndim, nkx, nky, nkz);
-    }(ndim, grid_size))
+    }(ndim, grid_size)),
+    wiener_process("wiener_process", ndim, force_field_k.extent(1), force_field_k.extent(2), force_field_k.extent(3)),
+    random_pool(configMap.getValue<uint64_t>("turbulent_forcing", "random_seed", 12345))
   { }
 
   template< int ndim >
-  inline void ifft() {
+  inline Kokkos::View<real_t****> ifft() {
     auto exec_space = execution_space();
+
+    Kokkos::View<real_t****> force_field("force_field", ndim, grid_size, grid_size, grid_size);
 
     if constexpr (ndim == 1) {
       // Recast to 1D
@@ -90,28 +96,91 @@ public:
         KokkosFFT::irfftn(exec_space, force_field_k_idim, force_field_idim, {-3, -2, -1});
       }
     }
+
+    return force_field;
   }
 
-  template< int ndim >
-  void update_aux( UserData &U, ScalarSimulationData& scalar_data)
-  {
-    // TODO: convert T_corr to code units
-    real_t T_corr = this->T_corr;
-    real_t dt = scalar_data.get<real_t>("dt");
-
+  void update_wiener_process( const real_t dt ) {
     auto md_range = Kokkos::MDRangePolicy<Kokkos::Rank<4>>(
       {0, 0, 0, 0},
       {force_field_k.extent(0), force_field_k.extent(1), force_field_k.extent(2), force_field_k.extent(3)}
     );
 
-    // Compute df_k = -f_k * dt / T_corr
-    Kokkos::parallel_for("update_force_field", md_range, KOKKOS_LAMBDA
+    auto& wiener_process = this->wiener_process;
+    auto& random_pool = this->random_pool;
+
+    real_t sqrt_dt = SQRT(dt);
+
+    Kokkos::parallel_for("update_wiener_process", md_range, KOKKOS_LAMBDA
         (const int idim, const int i, const int j, const int k) {
-            force_field_k(idim, i, j, k) -= force_field_k(idim, i, j, k) * dt / T_corr;
+              auto generator = random_pool.get_state();
+
+            real_t z0 = generator.normal(0, sqrt_dt);
+            real_t z1 = generator.normal(0, sqrt_dt);
+            complex_t dw(z0, z1);
+
+            // Eq. (5) in Federrath 2010
+            wiener_process(idim, i, j, k) += dw;
         });
+  }
+
+  template< int ndim >
+  void update_aux( UserData &U, ScalarSimulationData& scalar_data)
+  {
+    // TODO: convert T_driv to code units
+    real_t T_driv = this->T_driv;
+    real_t dt = scalar_data.get<real_t>("dt");
+    real_t two_pi = 2 * M_PI;
+
+    auto md_range = Kokkos::MDRangePolicy<Kokkos::Rank<4>>(
+      {0, 0, 0},
+      {force_field_k.extent(1), force_field_k.extent(2), force_field_k.extent(3)}
+    );
+
+    // TODO: make parameter
+    real_t xi = 0.5;
+
+    auto& dW = this->wiener_process;
+    int nkx = grid_size;
+    int nky = grid_size;
+    int nkz = grid_size;
+
+    // Compute df_k = -f_k * dt / T_driv
+    Kokkos::parallel_for("update_force_field", md_range, KOKKOS_LAMBDA(const int i, const int j, const int k) {
+      // Compute k vector
+      real_t kx = ((real_t)((i <= grid_size / 2) ? i : i - grid_size)) / grid_size;
+      real_t ky = ((real_t)((j <= grid_size / 2) ? j : j - grid_size)) / grid_size;
+      real_t kz = ((real_t)((k <= grid_size / 2) ? k : k - grid_size)) / grid_size;
+      real_t kk[3] = {kx, ky, kz};
+
+      real_t k_mag2 = SQR(kx) + SQR(ky) + SQR(kz);
+      real_t k_mag = SQRT(k_mag2);
+
+      // Eq. (2) in Brucy 2024
+      bool mask = (k_mag >= 1 * two_pi) && (k_mag <= 3 * two_pi);
+      real_t F0 = (1 - SQR(k_mag / two_pi - 2)) * mask;
+
+      // Eq. (6) in Federrath 2010 (dotted with Wp)
+      real_t PdW[3] = {0.0, 0.0, 0.0};
+
+      for (auto idim = 0; idim < ndim; ++idim) {
+        for (auto idim2 = 0; idim2 < ndim; ++idim2) {
+          PdW[idim] += (
+            xi * (idim == idim2) - (1 - 2 * xi) * kk[idim] * kk[idim2] / k_mag2
+          ) * dW(idim2, i, j, k);
+        }
+      }
+
+      // Eq. (1) in Brucy 2024
+      for (auto idim = 0; idim < ndim; ++idim) {
+        force_field_k(idim, i, j, k) += (
+          -force_field_k(idim, i, j, k) * dt / T_driv + PdW[idim] * F0
+        );
+      }
+    });
 
     // Use inverse FFT to obtain force field in real space
-    ifft<ndim>();
+    const auto& force_field = this->ifft<ndim>();
 
     // Now, loop over all cells and add force to velocity field
     auto cells = foreach_cell.getCellMetaData();
