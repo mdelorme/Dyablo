@@ -2,6 +2,23 @@
 
 #include "utils/config/named_enum.h"
 
+/**
+ * @brief Timestepping type
+ */
+enum TimeSteppingType {
+  TST_EULER,
+  TST_RK2
+};
+
+template<>
+inline named_enum<TimeSteppingType>::init_list named_enum<TimeSteppingType>::names()
+{
+  return{
+    {TimeSteppingType::TST_EULER, "euler"},
+    {TimeSteppingType::TST_RK2,   "RK2"}
+  };
+}
+
 //! type of boundary condition (note that BC_COPY is only used in the
 //! MPI version for inside boundary)
 enum BoundaryConditionType {

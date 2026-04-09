@@ -440,6 +440,8 @@ public:
         timers);
     }
 
+    m_timestepping = configMap.getValue<TimeSteppingType>("run", "timestepping", TST_EULER);
+    std::string timestepping_id = configMap.getValue<std::string>("run", "timestepping", "euler");
 
     // Sanity check : No sense in doing parabolic update without hydro 
     DYABLO_ASSERT_HOST_RELEASE(godunov_updater || !viscosity_updater, "Cannot have viscosity without hydro !");
@@ -448,6 +450,7 @@ public:
     int rank = m_communicator.MPI_Comm_rank();
     if (rank==0) {
       std::cout << "##########################" << "\n";
+      std::cout << "Timestepping       : " << timestepping_id << std::endl;
       std::cout << "Godunov updater    : " << godunov_updater_id << std::endl;
       std::cout << "IO Manager         : " << iomanager_id << std::endl;
       std::cout << "Gravity solver     : " << gravity_solver_id << std::endl;
@@ -670,14 +673,6 @@ public:
       auto Uexchange = U.getAccessor(field_info);
       ghost_comm.exchange_ghosts( Uexchange );
     };
-    
-    
-    if (m_gravity_type & GRAVITY_FIELD) {
-      if( !U.has_field("gx") )
-        U.new_fields({"gx", "gy", "gz"});
-      if( !U.has_field("gphi") )
-        U.new_fields({"gphi"});
-    }
 
     //U.exchange_ghosts( ghost_comm );
     std::vector<std::string> fields_to_exchange;
@@ -709,104 +704,163 @@ public:
       fields_to_exchange.push_back("fz_rad");
     }
 
-    timers.get("MPI ghosts").start();
-    communicate_ghosts( fields_to_exchange );
-    timers.get("MPI ghosts").stop();
-
-    // Update gravity
-    if( gravity_solver )
-    {
-      if( particle_update_density )
-      {
-        U.new_fields({"rho_g"});
-        particle_update_density->update( U, m_scalar_data );
-        
-        // Backup rho without projected particles
-        U.move_field("rho_bak", "rho");
-        U.move_field("rho", "rho_g");
+    auto euler_step = [&]() {
+      if (m_gravity_type & GRAVITY_FIELD) {
+        if( !U.has_field("gx") )
+          U.new_fields({"gx", "gy", "gz"});
+        if( !U.has_field("gphi") )
+          U.new_fields({"gphi"});
       }
 
-      gravity_solver->update_gravity_field(U, m_scalar_data);
-
-      // Maybe put this only in CIC move since we don't need it for NGP
       timers.get("MPI ghosts").start();
-      communicate_ghosts( {"gx", "gy", "gz"} );
+      communicate_ghosts( fields_to_exchange );
       timers.get("MPI ghosts").stop();
 
-      // Restore rho before projection (only if particle projection)
-      if( particle_update_density )
-        U.move_field("rho", "rho_bak");
-    }
-    
-    // Move particles
-    if( particle_position_updater )
-    {
-      particle_position_updater->update( U, m_scalar_data );
-      U.distributeParticles("particles");
-    }
+      // Update gravity
+      if( gravity_solver )
+      {
+        if( particle_update_density )
+        {
+          U.new_fields({"rho_g"});
+          particle_update_density->update( U, m_scalar_data );
+          
+          // Backup rho without projected particles
+          U.move_field("rho_bak", "rho");
+          U.move_field("rho", "rho_g");
+        }
 
-    // Update hydro
-    if( godunov_updater )
-    {
-      U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next"});    
-      // TODO automatic new fields according to kernel
-      if( this->has_mhd ) {
-        U.new_fields({"Bx_next", "By_next", "Bz_next"});
+        gravity_solver->update_gravity_field(U, m_scalar_data);
+
+        // Maybe put this only in CIC move since we don't need it for NGP
+        timers.get("MPI ghosts").start();
+        communicate_ghosts( {"gx", "gy", "gz"} );
+        timers.get("MPI ghosts").stop();
+
+        // Restore rho before projection (only if particle projection)
+        if( particle_update_density )
+          U.move_field("rho", "rho_bak");
+      }
+      
+      // Move particles
+      if( particle_position_updater )
+      {
+        particle_position_updater->update( U, m_scalar_data );
+        U.distributeParticles("particles");
+      }
+
+      // Update hydro
+      if( godunov_updater )
+      {
+        U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next"});    
+        // TODO automatic new fields according to kernel
+        if( this->has_mhd ) {
+          U.new_fields({"Bx_next", "By_next", "Bz_next"});
+          if (this->is_glm)
+            U.new_fields({"psi_next"});
+        }
+
+        godunov_updater->update( U, m_scalar_data );
+
+        if( rad_updater )
+        {
+          U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next"});
+          rad_updater->update( U, m_scalar_data );
+        }
+
+        if(gravity_update)
+          gravity_update->update( U, m_scalar_data );
+
+        if ( viscosity_updater )
+          viscosity_updater->update( U, m_scalar_data );
+        if ( thermal_conduction_updater )
+          thermal_conduction_updater->update( U, m_scalar_data );   
+
+        for (auto &source_updater : source_updaters)
+          source_updater->update( U, m_scalar_data );
+      }  
+    };
+
+    auto move_fields = [&] (const std::vector<std::string> &fields) {
+      for (auto &field_name: fields)
+        U.move_field(field_name, field_name+"_next");
+    };
+
+    std::vector<std::string> fields;
+    if (godunov_updater) {
+      fields.push_back("rho");
+      fields.push_back("e_tot");
+      fields.push_back("rho_vx");
+      fields.push_back("rho_vy");
+      fields.push_back("rho_vz");
+      if (this->has_mhd) {
+        fields.push_back("Bx");
+        fields.push_back("By");
+        fields.push_back("Bz");
         if (this->is_glm)
-          U.new_fields({"psi_next"});
+          fields.push_back("psi");
       }
-
-      godunov_updater->update( U, m_scalar_data );
-
-      if( rad_updater )
-      {
-        U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next"});
-        rad_updater->update( U, m_scalar_data );
-      }
-
-      if(gravity_update)
-        gravity_update->update( U, m_scalar_data );
-
-      if ( viscosity_updater )
-        viscosity_updater->update( U, m_scalar_data );
-      if ( thermal_conduction_updater )
-        thermal_conduction_updater->update( U, m_scalar_data );   
-
-      for (auto &source_updater : source_updaters)
-        source_updater->update( U, m_scalar_data );
-
-      U.move_field( "rho", "rho_next" ); 
-      U.move_field( "e_tot", "e_tot_next" ); 
-      U.move_field( "rho_vx", "rho_vx_next" ); 
-      U.move_field( "rho_vy", "rho_vy_next" ); 
-      U.move_field( "rho_vz", "rho_vz_next" );
-      if( this->has_mhd )
-      {
-        U.move_field( "Bx", "Bx_next" ); 
-        U.move_field( "By", "By_next" ); 
-        U.move_field( "Bz", "Bz_next" );
-        if (this->is_glm)
-          U.move_field( "psi", "psi_next" );
-      }
-      if(rad_updater)
-      {
-        U.move_field( "e_rad", "e_rad_next" ); 
-        U.move_field( "fx_rad", "fx_rad_next" ); 
-        U.move_field( "fy_rad", "fy_rad_next" ); 
-        U.move_field( "fz_rad", "fz_rad_next" );
+      if (rad_updater) {
+        fields.push_back("e_rad");
+        fields.push_back("fx_rad");
+        fields.push_back("fy_rad");
+        fields.push_back("fz_rad");
       }
     }
 
-     
+    // Timestepping 
+    if (m_timestepping == TST_EULER) {
+      euler_step();
+      move_fields(fields);
+    }
+    else if (m_timestepping == TST_RK2) {
+      timers.get("RK2").start();
+
+      // 1. First step of Euler : U; Unext
+      euler_step();
+
+      // 2. Copying relevant fields
+      //  a. U -> U0
+      for (auto field_name : fields)
+        U.move_field(field_name+"_0", field_name);
+      //  b. U_next -> U
+      move_fields(fields);
+      
+      // 3. Second step of Euler : U0, U, Unext
+      euler_step();
+
+      // 4. Correcting
+      std::vector<UserData::FieldAccessor_FieldInfo> fields_info_in, fields_info_0, fields_info_out;
+      int nvar=0;
+      for (auto &field_name: fields) {
+        fields_info_out.push_back({field_name, nvar});        // Writing to U
+        fields_info_0.push_back({field_name+"_0", nvar});     // reading from U0
+        fields_info_in.push_back({field_name+"_next", nvar}); // reading from Unext
+        nvar++;
+      }
+
+      timers.get("RK2_Correct").start();
+
+      auto U0    = U.getAccessor(fields_info_0);
+      auto Ustar = U.getAccessor(fields_info_in);
+      auto Uout  = U.getAccessor(fields_info_out);
+      m_foreach_cell.foreach_cell("RK2::Correct", Uout.getShape(), 
+        KOKKOS_LAMBDA(const ForeachCell::CellIndex &iCell) {
+          for (int ivar=0; ivar < nvar; ++ivar)
+            Uout.at(iCell, ivar) = 0.5 * (U0.at(iCell, ivar) + Ustar.at(iCell, ivar));
+        });
+
+      // 5. Cleaning up
+      for (auto &field_name: fields) {
+        U.delete_field(field_name+"_0");
+        U.delete_field(field_name+"_next");
+      }
+
+      timers.get("RK2_Correct").stop();
+      timers.get("RK2").stop();
+    }
+
 
     m_iteration_handler->next_iter(m_scalar_data);
-    
-    if (m_gravity_type & GRAVITY_FIELD)
-    {
-      // U.delete_field("gx");
-      // U.delete_field("gy");
-      // U.delete_field("gz");
-    }    
 
     // AMR cycle
     {
@@ -845,6 +899,7 @@ public:
         timers.get("AMR").stop();
       }
     }
+    
 
     //Load Balancing
     {
@@ -877,6 +932,8 @@ private:
   ForeachCell m_foreach_cell;
   UserData U;
   int m_loadbalance_coherent_levels;
+
+  TimeSteppingType m_timestepping;
 
   using CellArray = ForeachCell::CellArray_global_ghosted;
 
