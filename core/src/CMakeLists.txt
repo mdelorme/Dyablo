@@ -57,6 +57,7 @@ set( ic_src
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_double_mach.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_heat_conduction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_init_decay.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_init_forced_turbulence.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_orszag_tang.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_MHD_blast.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_MHD_rotor.cpp
