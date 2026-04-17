@@ -7,6 +7,23 @@
 #include "HyperbolicPolicy_BoundaryConditions.h"
 #include "utils/misc/dyablo_tuple.h"
 
+enum HydroRiemannSolver {
+  HRS_LLF,
+  HRS_HLL,
+  HRS_HLLC,
+  HRS_FSLP
+};
+template<>
+inline named_enum<HydroRiemannSolver>::init_list named_enum<HydroRiemannSolver>::names()
+{
+  return{
+    {HydroRiemannSolver::HRS_LLF,  "llf"},
+    {HydroRiemannSolver::HRS_HLL,  "hll"},
+    {HydroRiemannSolver::HRS_HLLC, "hllc"},
+    {HydroRiemannSolver::HRS_FSLP, "fslp"}
+  };
+}
+
 namespace dyablo{
 
 /**
@@ -82,6 +99,12 @@ struct HyperbolicPolicy_Hydro_Params
       .smallr = configMap.getValue<real_t>("hydro", "smallr", 1e-10),
       .smallp = configMap.getValue<real_t>("hydro", "smallp", 1e-10),
       .smallc = configMap.getValue<real_t>("hydro", "smallc", 1e-10),
+
+      // Riemann solver
+      .solver = configMap.getValue<HydroRiemannSolver>("hydro", "riemann_solver", HRS_HLLC),
+      
+      // FSLP
+      .fslp_K = configMap.getValue<real_t>("hydro", "fslp_K", 1.0),
     };
   }
 
@@ -90,6 +113,9 @@ struct HyperbolicPolicy_Hydro_Params
   real_t smallr;
   real_t smallp;
   real_t smallc;
+
+  HydroRiemannSolver solver;
+  real_t fslp_K;
 };
 
 class HyperbolicPolicy_State_Hydro
@@ -270,14 +296,20 @@ public:
   }
 };
 
-class HyperbolicPolicy_RiemannSolver_Hydro_hllc
+class HyperbolicPolicy_RiemannSolver_Hydro
 {
 private:
   struct Rparams {
+    HydroRiemannSolver solver;
+    
+    // General hydro params
     real_t gamma0;
     real_t smallr;
     real_t smallp;
     real_t smallc;
+
+    // FSLP
+    real_t fslp_K;
   } rparams;
 
 public:
@@ -285,13 +317,15 @@ public:
   using PrimState = State::PrimState;
   using ConsState = State::ConsState;
 
-  HyperbolicPolicy_RiemannSolver_Hydro_hllc( const HyperbolicPolicy_Hydro_Params& params )
+  HyperbolicPolicy_RiemannSolver_Hydro( const HyperbolicPolicy_Hydro_Params& params )
   : rparams( 
     {
+      .solver = params.solver,
       .gamma0 = params.gamma0,
       .smallr = params.smallr,
       .smallp = params.smallp,
       .smallc = params.smallc,
+      .fslp_K = params.fslp_K,
     })
   {}
 
@@ -300,7 +334,16 @@ public:
   {
     qL = swapComponents(qL, dir);
     qR = swapComponents(qR, dir);
-    ConsState flux = riemann_hllc(qL, qR);
+    ConsState flux {0};
+    if (rparams.solver == HRS_LLF)
+      flux = riemann_llf(qL, qR);
+    else if (rparams.solver == HRS_HLL) 
+      flux = riemann_hll(qL, qR);
+    else if (rparams.solver == HRS_HLLC)
+      flux = riemann_hllc(qL, qR);
+    else if (rparams.solver == HRS_FSLP)
+      flux = riemann_fslp(qL, qR);
+
     flux = swapComponents(flux, dir);
     return flux;
   }
@@ -339,6 +382,26 @@ private:
         DYABLO_ASSERT_KOKKOS_DEBUG(false, "invalid component");
         return ConsState{};
     }
+  }
+
+  KOKKOS_INLINE_FUNCTION
+  ConsState riemann_llf( PrimState qleft, PrimState qright ) const 
+  {
+    // 1. Compute fluxes: fleft, fright
+    // 2. Compute conservative values: uleft, uright
+    // 3. Compute speed of sound: cl, cr
+    // 4. Compute maximum signal speed: cmax = max(cl+abs(ul), cr+abs(ur))
+    // 5. Calculate final flux: 0.5 * (fleft + fright - cmax * (uright - uleft))
+    ConsState flux;
+
+    return flux;
+  }
+
+  KOKKOS_INLINE_FUNCTION
+  ConsState riemann_hll( PrimState qleft, PrimState qright) const 
+  {
+    ConsState flux{};
+    return flux;
   }
 
   KOKKOS_INLINE_FUNCTION
@@ -446,6 +509,50 @@ private:
     return flux;
   }
 
+
+  /**
+   * @brief Flux Splitting Lagrange Projection Solver
+   *
+   * FSLP solver as defined in Bourgeois et al. 2024 : "Recasting an operator splitting solver into a
+   * standard finite volume flux-based algorithm. The case of a Lagrange-projection-type method for gas
+   * dynamics", Journal of Computational Physics, vol 496.
+   */
+  KOKKOS_INLINE_FUNCTION 
+  ConsState riemann_fslp( PrimState qleft, PrimState qright ) const {
+    // 1. Basic quantities
+    const real_t rhoL = qleft.rho;
+    const real_t uL   = qleft.u;
+    const real_t pL   = qleft.p;
+    const real_t csL  = sqrt(rparams.gamma0 * pL / rhoL);
+
+    const real_t rhoR = qright.rho;
+    const real_t uR   = qright.u;
+    const real_t pR   = qright.p;
+    const real_t csR  = sqrt(rparams.gamma0 * pR / rhoR);
+
+    // 2. Calculating theta and a
+    const real_t ai    = rparams.fslp_K * Kokkos::max(rhoL * csL, rhoR * csR);                        // eq (17)
+    const real_t theta = Kokkos::min(1.0, Kokkos::max(Kokkos::abs(uL) / csL, Kokkos::abs(uR) / csR)); // eq (77)
+
+    // 3. Calculating u* and PI*
+    const real_t ustar = 0.5 * (uR + uL) - 0.5 / ai * (pR - pL);                             // eq (15)
+    const real_t Pi    = 0.5 * (pR + pL) - theta * 0.5 * ai * (uR - uL);                     // eq (15)
+
+    // 4. Upwinding
+    const PrimState &qstar  = (ustar > 0 ? qleft : qright); // eq (32)
+    const real_t Ekstar = 0.5 * qstar.rho * (qstar.u * qstar.u + qstar.v * qstar.v + qstar.w * qstar.w);
+    const real_t Estar  = Ekstar + qstar.p / (rparams.gamma0 - 1.0);
+
+    // 5. Calculating flux : eq (31)
+    ConsState flux{};
+    flux.rho = ustar * qstar.rho;
+    flux.rho_u = ustar * qstar.rho * qstar.u + Pi;
+    flux.rho_v = ustar * qstar.rho * qstar.v;
+    flux.rho_w = ustar * qstar.rho * qstar.w;
+    flux.e_tot = ustar * (Estar + Pi);
+    return flux;
+  }
+
 };
 
 } // namespace dyablo
@@ -457,7 +564,7 @@ namespace dyablo {
 template< typename Slope_t, typename BoundaryConditions_t >
 class HyperbolicPolicy_Hydro_impl
   : public HyperbolicPolicy_State_Hydro,
-    public HyperbolicPolicy_RiemannSolver_Hydro_hllc,
+    public HyperbolicPolicy_RiemannSolver_Hydro,
     public Slope_t,
     public BoundaryConditions_t
 {
@@ -466,7 +573,7 @@ private:
   using CellMetaData  = ForeachCell::CellMetaData;
   using State = HyperbolicPolicy_State_Hydro;
 
-  using RiemannSolver_t = HyperbolicPolicy_RiemannSolver_Hydro_hllc;
+  using RiemannSolver_t = HyperbolicPolicy_RiemannSolver_Hydro;
 
 public:
   using PrimState = State::PrimState;
@@ -535,14 +642,14 @@ public:
     auto negative_rho_count = this->negative_rho_count;
     auto negative_p_count = this->negative_p_count;
 
-    Kokkos::parallel_for( "Print Warnings", 1,
-      KOKKOS_LAMBDA( int )
-    {
-      if( negative_rho_count() > 0 )
-        Kokkos::printf( "Negative density detected\n");
-      if( negative_p_count() > 0 )
-        Kokkos::printf( "Negative pressure detected\n" );
-    });
+    // Kokkos::parallel_for( "Print Warnings", 1,
+    //   KOKKOS_LAMBDA( int )
+    // {
+    //   if( negative_rho_count() > 0 )
+    //     Kokkos::printf( "Negative density detected\n");
+    //   if( negative_p_count() > 0 )
+    //     Kokkos::printf( "Negative pressure detected\n" );
+    // });
   }
 };
 
