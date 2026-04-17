@@ -35,6 +35,7 @@ class SourceUpdate_Turbulent_Forcing : public SourceUpdate
 {
 private:
   ForeachCell& foreach_cell;
+  Timers& timers;
   int ndim;
 
   // Size of the uniform grid for the FFT
@@ -80,6 +81,7 @@ public:
         ForeachCell& foreach_cell,
         Timers& timers )
   : foreach_cell(foreach_cell),
+    timers(timers),
     ndim(configMap.getValue<int>("mesh", "ndim", 3)),
     grid_size(configMap.getValue<size_t>("turbulent_forcing", "grid_size", 64)),
     T_driv(configMap.getValue<real_t>("turbulent_forcing", "T_driv", 1.0)),
@@ -214,6 +216,8 @@ public:
   template< int ndim >
   void update_aux( UserData &U, ScalarSimulationData& scalar_data)
   {
+    timers.get("Turbulent forcing").start();
+
     real_t T_driv = this->T_driv;
     real_t dt = scalar_data.get<real_t>("dt");
 
@@ -423,6 +427,8 @@ public:
       // }
       // f_out.close();
     }
+
+    timers.get("Turbulent forcing").stop();
   }
 
   void update( UserData &U, ScalarSimulationData& scalar_data) {
