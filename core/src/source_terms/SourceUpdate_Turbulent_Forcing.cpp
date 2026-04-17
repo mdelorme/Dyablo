@@ -220,7 +220,6 @@ public:
 
             // Eq. (5) in Federrath 2010
             wiener_process[idim](k, j, i) = dw;
-            //wiener_process[idim](k, j, i) += dw;
           }
         });
   }
@@ -426,19 +425,6 @@ public:
     if (debug_force_field) {
       auto force_field_host = Kokkos::create_mirror_view(force_field[IX]);
       Kokkos::deep_copy(force_field_host, force_field[IX]);
-
-      // std::ofstream f_out;
-      // std::ostringstream oss;
-      // oss << "force_field_" << std::setw(5) << std::setfill('0') << ff_iteration << ".dat";
-      // ff_iteration++;
-      // f_out.open(oss.str());
-      // int k = (ndim == 2 ? 0 : grid_size / 2);
-      // for (int i=0; i < grid_size; ++i) {
-      //   for (int j=0; j < grid_size; ++j)
-      //     f_out << force_field_host(k, i, j) << " ";
-      //   f_out << std::endl;
-      // }
-      // f_out.close();
     }
 
     timers.get("Turbulent forcing").stop();
