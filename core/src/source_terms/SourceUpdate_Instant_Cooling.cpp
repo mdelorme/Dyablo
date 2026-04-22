@@ -38,6 +38,16 @@ public:
     using VelocitySquared = decltype(Units::cm2()/Units::s2());
     auto code_cm2s2 = Units::code_units().getUnit<VelocitySquared>(); 
     temperature_conv_factor = conv_factor.convert_to(code_cm2s2);
+
+    {
+      using ErgsK = decltype(Units::erg()/Units::Kelvin());
+      auto code_erg_K = Units::code_units().getUnit<ErgsK>();
+      real_t kb_cgs = kB.convert_to(code_erg_K);
+      real_t Mh_cgs = Mh.convert_to(Units::g());
+      std::cout << "kB = " << kb_cgs << "; Mh = " << Mh_cgs << std::endl;
+    }
+
+    std::cout << "Temperature conversion factor is " << temperature_conv_factor << std::endl;
   }
 
   ~SourceUpdate_Instant_Cooling() {}
@@ -52,7 +62,6 @@ public:
 
     timers.get("Cooling Instant").start();
 
-    UserData::FieldAccessor Uin  = policy.getUin(U);
     UserData::FieldAccessor Uout = policy.getUout(U);
                     
     ForeachCell::CellMetaData cellmetadata = foreach_cell.getCellMetaData();

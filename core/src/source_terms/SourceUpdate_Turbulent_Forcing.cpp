@@ -201,6 +201,7 @@ public:
           for (int idim=0; idim < ndim; ++idim) {
             auto generator = random_pool.get_state();
 
+            // Should we instead generate a gaussian magnitude and random uniform angle ?
             real_t z0 = generator.normal(0, Kokkos::sqrt(dt)); //dt or sqrt(dt) ???
             real_t z1 = generator.normal(0, Kokkos::sqrt(dt));
             random_pool.free_state(generator);
@@ -208,7 +209,7 @@ public:
             complex_t dw(z0, z1);
 
             // Eq. (5) in Federrath 2010
-            wiener_process[idim](k, j, i) += dw;
+            wiener_process[idim](k, j, i) += dw; // Are we missing a * power_spec ? as in Ramses ?
           }
         });
   }
@@ -381,6 +382,7 @@ public:
           const real_t fy0 = (1.0-yi) * fx00 + yi * fx01;
           const real_t fy1 = (1.0-yi) * fx10 + yi * fx11;
 
+          force[idim] = (1.0-zi) * fy0 + zi * fy1;
         }
 
         // Normalizing turbulence

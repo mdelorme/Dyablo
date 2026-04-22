@@ -387,20 +387,159 @@ private:
   KOKKOS_INLINE_FUNCTION
   ConsState riemann_llf( PrimState qleft, PrimState qright ) const 
   {
-    // 1. Compute fluxes: fleft, fright
-    // 2. Compute conservative values: uleft, uright
-    // 3. Compute speed of sound: cl, cr
-    // 4. Compute maximum signal speed: cmax = max(cl+abs(ul), cr+abs(ur))
-    // 5. Calculate final flux: 0.5 * (fleft + fright - cmax * (uright - uleft))
-    ConsState flux;
+    real_t gamma0 = rparams.gamma0;
 
+    auto PrimtoCons = [&] (PrimState q) -> ConsState {
+      real_t gamma0 = rparams.gamma0;
+      const real_t entho = 1 / (gamma0 - 1);
+      ConsState cons;
+      cons.rho    = q.rho;
+      cons.rho_u  = q.rho * q.u;
+      cons.rho_v  = q.rho * q.v;
+      cons.rho_w  = q.rho * q.w;
+      real_t ecin = 0.5*q.rho*(q.u*q.u+q.v*q.v+q.w*q.w);
+      cons.e_tot  = q.p * entho + ecin;
+      return cons;
+    };
+
+    auto compute_flux = [&] (ConsState u) -> ConsState {
+      real_t v_2 = (u.rho_u*u.rho_u + u.rho_v*u.rho_v +u.rho_w*u.rho_w) / (u.rho * u.rho);
+      real_t p = (gamma0 -1) * (u.e_tot - 0.5 * u.rho * v_2);
+      ConsState flux;
+      flux.rho    = u.rho_u;
+      flux.rho_u  = u.rho_u * u.rho_u / u.rho + p;
+      flux.rho_v  = u.rho_v * u.rho_u / u.rho;
+      flux.rho_w  = u.rho_w * u.rho_u / u.rho;
+      flux.e_tot  = u.rho_u / u.rho * (u.e_tot + p);
+      return flux;
+    };
+
+    // 1. Compute conservative values: uleft, uright
+    // Left variables
+    ConsState uleft{};
+
+    uleft = PrimtoCons(qleft);
+
+    // Right variables
+    ConsState uright{};
+
+    uright = PrimtoCons(qright);
+
+    // 2. Compute fluxes: fleft, fright
+    // Left variables
+    ConsState fleft{};
+
+    fleft = compute_flux(uleft);
+
+    // Right variables
+    ConsState fright{};
+
+    fright = compute_flux(uright);
+
+    // 3. Compute speed of sound: cl, cr
+    real_t cl = SQRT(gamma0 * qleft.p / qleft.rho);
+    real_t cr = SQRT(gamma0 * qright.p / qright.rho);
+
+    // 4. Compute maximum signal speed: cmax = max(cl+abs(ul), cr+abs(ur))
+    real_t cmax = fmax(cl + abs(qleft.u), cr + abs(qright.u));
+
+    // 5. Calculate final flux: 0.5 * (fleft + fright - cmax * (uright - uleft))
+    ConsState flux{};
+
+    flux = 0.5 * (fleft + fright - cmax * (uright - uleft));
     return flux;
   }
 
   KOKKOS_INLINE_FUNCTION
   ConsState riemann_hll( PrimState qleft, PrimState qright) const 
   {
+
+    real_t gamma0 = rparams.gamma0;
+    real_t smallc = rparams.smallc;
+
+    auto PrimtoCons = [&] (PrimState q) -> ConsState {
+      real_t gamma0 = rparams.gamma0;
+      const real_t entho = 1 / (gamma0 - 1);
+      ConsState cons;
+      cons.rho    = q.rho;
+      cons.rho_u  = q.rho * q.u;
+      cons.rho_v  = q.rho * q.v;
+      cons.rho_w  = q.rho * q.w;
+      real_t ecin = 0.5*q.rho*(q.u*q.u+q.v*q.v+q.w*q.w);
+      cons.e_tot  = q.p * entho + ecin;
+      return cons;
+    };
+
+    auto compute_flux = [&] (ConsState u) -> ConsState {
+      real_t v_2 = (u.rho_u*u.rho_u + u.rho_v*u.rho_v +u.rho_w*u.rho_w) / (u.rho * u.rho);
+      real_t p = 2.0 * (gamma0 - 1) * v_2;
+      ConsState flux;
+      flux.rho    = u.rho_u;
+      flux.rho_u  = u.rho_u * u.rho_u / u.rho + p;
+      flux.rho_v  = u.rho_v * u.rho_u / u.rho;
+      flux.rho_w  = u.rho_w * u.rho_u / u.rho;
+      flux.e_tot  = u.rho_u / u.rho * (u.e_tot + p);
+      return flux;
+    };
+
+    // Compute conservative values: uleft, uright
+    ConsState uleft{};
+    uleft = PrimtoCons(qleft);
+
+    ConsState uright{};
+    uright = PrimtoCons(qright);
+
+    // Compute fluxes: fleft, fright
+    ConsState fleft{};
+    fleft = compute_flux(uleft);
+
+    ConsState fright{};
+    fright = compute_flux(uright);
+
+    // Find the largest eigenvalues in the normal direction to the interface
+    real_t cfastl = SQRT(fmax(gamma0*qleft.p/uleft.rho,smallc*smallc));
+    real_t cfastr = SQRT(fmax(gamma0*qright.p/uright.rho,smallc*smallc));
+
+    // Compute HLL wave speed
+    real_t SL = fmin(qleft.u,qright.u) - fmax(cfastl,cfastr);
+    real_t SR = fmax(qleft.u,qright.u) + fmax(cfastl,cfastr);
+
+    //Cumpute hll variables
+    ConsState uhll{};
+
+    uhll = (SR*uright - SL*uleft + fleft - fright) / (SR - SL);
+
+    // Sample the solution at x/t=0
+    real_t ro, uo, ptoto, etoto;
+
+    if (SL > 0) {
+      ro=qleft.rho;
+      uo=qleft.u;
+      ptoto=qleft.p;
+      etoto=uleft.e_tot;
+    } else if (SR > 0) {
+      ro = uhll.rho;
+      uo = uhll.rho_u/uhll.rho;
+      ptoto = 2.0 * (gamma0 - 1) *(uhll.rho_u*uhll.rho_u + uhll.rho_v*uhll.rho_v +uhll.rho_w*uhll.rho_w) / (uhll.rho * uhll.rho);
+      etoto = uhll.e_tot;
+    } else {
+      ro=qright.rho;
+      uo=qright.u;
+      ptoto=qright.p;
+      etoto=uright.e_tot;
+    }
+
     ConsState flux{};
+    flux.rho   = ro*uo;
+    flux.rho_u = ro*uo*uo+ptoto;
+    flux.e_tot = (etoto+ptoto)*uo;
+    if (flux.rho > 0) {
+      flux.rho_v = flux.rho*qleft.v;
+      flux.rho_w = flux.rho*qleft.w;
+    } else {
+      flux.rho_v = flux.rho*qright.v;
+      flux.rho_w = flux.rho*qright.w;
+    }
     return flux;
   }
 
@@ -642,14 +781,14 @@ public:
     auto negative_rho_count = this->negative_rho_count;
     auto negative_p_count = this->negative_p_count;
 
-    // Kokkos::parallel_for( "Print Warnings", 1,
-    //   KOKKOS_LAMBDA( int )
-    // {
-    //   if( negative_rho_count() > 0 )
-    //     Kokkos::printf( "Negative density detected\n");
-    //   if( negative_p_count() > 0 )
-    //     Kokkos::printf( "Negative pressure detected\n" );
-    // });
+    Kokkos::parallel_for( "Print Warnings", 1,
+      KOKKOS_LAMBDA( int )
+    {
+      if( negative_rho_count() > 0 )
+        Kokkos::printf( "Negative density detected\n");
+      if( negative_p_count() > 0 )
+        Kokkos::printf( "Negative pressure detected\n" );
+    });
   }
 };
 
