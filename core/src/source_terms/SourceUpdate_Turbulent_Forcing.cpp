@@ -278,32 +278,8 @@ public:
           }
         }
 
-        // Eq. (1) in Brucy 2024
-        // if (i==1 && j==1) {
-        //   complex_t ff_x = force_field_k[IX](k, j, i);
-        //   complex_t ff_y = force_field_k[IY](k, j, i);
-        //   printf("TEST : %e+i%e(%e); %e+i%e(%e)\n", 
-        //     ff_x.real(), ff_x.imag(), Kokkos::sqrt(ff_x.real()*ff_x.real() + ff_x.imag()*ff_x.imag()),
-        //     ff_y.real(), ff_y.imag(), Kokkos::sqrt(ff_y.real()*ff_y.real() + ff_y.imag()*ff_y.imag()));
-        // }
         for (auto idim = 0; idim < ndim; ++idim) {
           const complex_t decaying_turbulence = include_decay * (force_field_k[idim](k, j, i) * dt / T_driv);
-
-          // if (i==1 && j==1) {
-          //   complex_t ff = force_field_k[idim](k, j, i);
-          //   complex_t ad = added_turbulence[idim];
-          //   complex_t dc = decaying_turbulence;
-          //   complex_t df = ad - dc;
-          //   complex_t nf = ff + df;
-          //   printf("For dir %s; initial_force_field = %e+i%e(%e); add=%e+i%e(%e); decay=%e+i%e(%e); df=%e+i%e(%e); next_force=%e+i%e(%e)\n", 
-          //     (idim == IX ? "IX" : "IY"),
-          //     ff.real(), ff.imag(), Kokkos::sqrt(ff.real()*ff.real() + ff.imag()*ff.imag()),
-          //     ad.real(), ad.imag(), Kokkos::sqrt(ad.real()*ad.real() + ad.imag()*ad.imag()),
-          //     dc.real(), dc.imag(), Kokkos::sqrt(dc.real()*dc.real() + dc.imag()*dc.imag()),
-          //     df.real(), df.imag(), Kokkos::sqrt(df.real()*df.real() + df.imag()*df.imag()),
-          //     nf.real(), nf.imag(), Kokkos::sqrt(nf.real()*nf.real() + nf.imag()*nf.imag()));
-          // }
-
           force_field_k[idim](k, j, i) += added_turbulence[idim] - decaying_turbulence;
         }
      });

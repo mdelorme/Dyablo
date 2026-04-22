@@ -35,16 +35,14 @@ public:
 
     auto conv_factor = T0 * kB / (mu_g * Mh);
     using VelocitySquared = decltype(Units::cm2()/Units::s2());
-    auto code_L2Tm2 = Units::code_units().getUnit<VelocitySquared>(); 
-    temperature_conv_factor = conv_factor.convert_to(code_L2Tm2);
+    auto code_cm2s2 = Units::code_units().getUnit<VelocitySquared>(); 
+    temperature_conv_factor = conv_factor.convert_to(code_cm2s2);
 
     {
       using ErgsK = decltype(Units::erg()/Units::Kelvin());
       auto code_erg_K = Units::code_units().getUnit<ErgsK>();
-      using MassUnit = decltype(Units::g());
-      auto code_g     = Units::code_units().getUnit<MassUnit>();
       real_t kb_cgs = kB.convert_to(code_erg_K);
-      real_t Mh_cgs = Mh.convert_to(code_g);
+      real_t Mh_cgs = Mh.convert_to(Units::g());
       std::cout << "kB = " << kb_cgs << "; Mh = " << Mh_cgs << std::endl;
     }
 
