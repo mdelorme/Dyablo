@@ -159,7 +159,9 @@ public:
 
     // Computing the normalization factors for the turbulence 
     const real_t P_norm = Kokkos::sqrt(P2/N);
-    const real_t proj_norm = (0.797*chi*chi) - (0.529*chi) + 0.568; // Fitted empirically ? Where does that come from
+    const real_t proj_norm = (ndim == 2 ? 
+                              1.0 : 
+                              (0.797*chi*chi) - (0.529*chi) + 0.568); // Fitted empirically ? Where does that come from
     const real_t OU_norm = Kokkos::sqrt(T_driv / 2.0);
     turbulence_norm = 1.0 / (P_norm * proj_norm * OU_norm);
   }
@@ -202,14 +204,23 @@ public:
             auto generator = random_pool.get_state();
 
             // Should we instead generate a gaussian magnitude and random uniform angle ?
+            /*
             real_t z0 = generator.normal(0, Kokkos::sqrt(dt)); //dt or sqrt(dt) ???
             real_t z1 = generator.normal(0, Kokkos::sqrt(dt));
+            */
+            real_t mag = generator.normal(0.0, 1.0);
+            real_t arg = generator.drand() * M_PI * 2.0;
+            real_t z0 = mag * Kokkos::cos(arg);
+            real_t z1 = mag * Kokkos::sin(arg);
             random_pool.free_state(generator);
 
             complex_t dw(z0, z1);
 
+            dw *= Kokkos::sqrt(dt);
+
             // Eq. (5) in Federrath 2010
-            wiener_process[idim](k, j, i) += dw; // Are we missing a * power_spec ? as in Ramses ?
+            wiener_process[idim](k, j, i) = dw;
+            //wiener_process[idim](k, j, i) += dw;
           }
         });
   }
