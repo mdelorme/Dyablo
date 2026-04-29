@@ -42,6 +42,7 @@ set( plugins_src
     ${CMAKE_CURRENT_SOURCE_DIR}/source_terms/SourceUpdate_Instant_Cooling.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source_terms/SourceUpdate_GLM.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/io/derived_fields/DerivedFields_divB.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/io/derived_fields/DerivedFields_ISM.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source_terms/SourceUpdate_Photons_Beam.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source_terms/SourceUpdate_Turbulent_Forcing.cpp
 )
