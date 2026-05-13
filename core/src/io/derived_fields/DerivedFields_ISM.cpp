@@ -36,10 +36,10 @@ public:
     enum VarIndexIn {IRHO, IRHO_VX, IRHO_VY, IRHO_VZ, IETOT};
     enum VarIndexOut {IMACH, ICS, IVX, IVY, IVZ, ITEMP};
 
-    std::vector<UserData::FieldAccessor::FieldInfo> fields_info {{"rho", IRHO},
-                                                                {"e_tot", IETOT},
-                                                                {"rho_vx", IRHO_VX},
-                                                                {"rho_vy", IRHO_VY}};
+    std::vector<FieldAccessor::FieldInfo> fields_info {{"rho", IRHO},
+                                                       {"e_tot", IETOT},
+                                                       {"rho_vx", IRHO_VX},
+                                                       {"rho_vy", IRHO_VY}};
     if (ndim == 3)
       fields_info.push_back({"rho_vz", IRHO_VZ});
     FieldAccessor Uin = U.getAccessor(fields_info);
