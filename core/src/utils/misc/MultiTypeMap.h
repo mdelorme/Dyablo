@@ -47,6 +47,20 @@ public:
   }
 
   template <typename T> 
+  bool has( const std::string& name ) const
+  {
+    try{
+        [[maybe_unused]]
+        T tmp = getMap<T>().at(name);
+        return true;
+    }
+    catch (std::out_of_range& a)
+    {
+      return false;
+    }
+  }
+
+  template <typename T> 
   T& get( const std::string& name )
   {
     const T& res_const = static_cast< const MultiTypeMap* >(this)->get<T>(name);

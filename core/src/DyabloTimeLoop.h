@@ -430,6 +430,9 @@ public:
         m_foreach_cell, 
         timers
       ));
+
+      if (source_updater_id == "SourceUpdate_Schmidt_h_terms")
+        U.new_fields({"vorticity", "h1"});
     }
 
     std::string rad_updater_id = configMap.getValue<std::string>("rad", "update", "none");
