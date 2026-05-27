@@ -6,14 +6,11 @@
 namespace dyablo{
 
 /**
- * @brief Heating/cooling function in the ISM
+ * @brief Heating/cooling function in the ISM, aims at reproducing CNM and WNM.
  * 
  * Net source : dT/dt = Γ_eff − Λ_eff(T, ρ)
  * 
- * For the moment, the toy model is only a power-law :
- *  -         T < 300K  (CNM, stable)   : Λ ∝ T^2
- *  - 300K  < T < 5000K (unstable zone) : Λ ∝ T^0.5
- *  - 5000K < T         (WNM, stable)   : Λ ∝ T^2
+ * Model is taken from Koyama et al. (2001)
  */
 template<typename Policy>
 class SourceUpdate_ISM_Cooling : public SourceUpdate
@@ -30,10 +27,9 @@ private:
   real_t kb_code;
   real_t Mh_code;
 
-  // Cooling related (cgs)
-  real_t A_cold;
-  real_t A_unstable;
-  real_t A_warm;
+  // Cooling related
+  real_t Lambda_1;
+  real_t Lambda_2;
   real_t Gamma_heat;
 
   //Numerical parameters
@@ -63,9 +59,8 @@ public:
     CFL_therm   = configMap.getValue<real_t>("ism_cooling", "subcycle_cfl",   0.1);
  
     // Cooling related parameters to code units
-    const real_t A_cold_cgs     = 2.0e-31;   // T < 300K
-    const real_t A_unstable_cgs = 1.039e-27; // 300K < T < 5000K
-    const real_t A_warm_cgs     = 2.939e-33; // 5000K < T
+    const real_t Lambda_1_cgs   = 2.0e-19;
+    const real_t Lambda_2_cgs   = 2.8e-28;
     const real_t Gamma_heat_cgs = 2.0e-26;   //erg/s
 
     using ErgPerS   = decltype(Units::erg()/Units::s());
@@ -74,9 +69,9 @@ public:
 
     using ErgCm3PerS = decltype(Units::erg()*Units::cm3()/Units::s());
     auto code_erg_cm3 = Units::code_units().getUnit<ErgCm3PerS>();
-    A_cold     = (A_cold_cgs     * Units::erg()*Units::cm3()/Units::s()).convert_to(code_erg_cm3);
-    A_unstable = (A_unstable_cgs * Units::erg()*Units::cm3()/Units::s()).convert_to(code_erg_cm3);
-    A_warm     = (A_warm_cgs     * Units::erg()*Units::cm3()/Units::s()).convert_to(code_erg_cm3);
+    
+    Lambda_1 = (Lambda_1_cgs * Units::erg()*Units::cm3()/Units::s()).convert_to(code_erg_cm3);
+    Lambda_2 = (Lambda_2_cgs * Units::erg()*Units::cm3()/Units::s()).convert_to(code_erg_cm3);
 }
 
 ~SourceUpdate_ISM_Cooling() {}
@@ -99,9 +94,8 @@ public:
     real_t kb_code   = this->kb_code;
     real_t Mh_code   = this->Mh_code;
 
-    real_t A_cold     = this->A_cold;
-    real_t A_unstable = this->A_unstable;
-    real_t A_warm     = this->A_warm;
+    real_t Lambda_1   = this->Lambda_1;
+    real_t Lambda_2   = this->Lambda_2;
     real_t Gamma_heat = this->Gamma_heat;
 
     Kokkos::fence();
@@ -122,15 +116,8 @@ public:
             // Current temperature
             real_t Temp = e_int * (gamma0 - 1.0) / (n * kb_code);
 
-            // Cooling function
-            real_t Lambda_T;
-            if (Temp <= 300.0){
-                Lambda_T = A_cold     * Temp * Temp;
-            } else if (Temp < 5000.0){
-                Lambda_T = A_unstable * Kokkos::sqrt(Temp);
-            } else{
-                Lambda_T = A_warm     * Temp * Temp;
-            }
+            real_t Lambda_T = Lambda_1 * Kokkos::exp(-114800.0 / (Temp + 1000.0)) +
+                              Lambda_2 * Kokkos::sqrt(Temp) * Kokkos::exp(-92.0 /Temp);
 
             real_t net_rate = n * Gamma_heat - n * n * Lambda_T;
 
