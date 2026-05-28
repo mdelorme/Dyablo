@@ -112,9 +112,10 @@ public:
         // Subcycling
         real_t t_sub = 0.0;
 
+        real_t temp_factor = (gamma0 - 1.0) / (n * kb_code);
         while(t_sub < dt){
             // Current temperature
-            real_t Temp = e_int * (gamma0 - 1.0) / (n * kb_code);
+            real_t Temp = e_int * temp_factor;
 
             real_t Lambda_T = Lambda_1 * Kokkos::exp(-114800.0 / (Temp + 1000.0)) +
                               Lambda_2 * Kokkos::sqrt(Temp) * Kokkos::exp(-92.0 /Temp);
@@ -124,12 +125,36 @@ public:
             real_t t_cool = Kokkos::fabs(e_int / net_rate);
             real_t dt_sub = Kokkos::fmin(CFL_therm * t_cool, dt - t_sub);
 
-            e_int += dt_sub * net_rate;
+            // Implicit NR
+            // Searching e_new so that F(e_new) = e_new - e_int - dt_sub * net_rate(e_new) = 0
+            real_t e_new = e_int;
+            for (int iter=0; iter<20; ++iter){
+                real_t T_new = e_new * temp_factor;
 
+                real_t L_new = Lambda_1 * Kokkos::exp(-114800.0 / (T_new + 1000.0)) +
+                               Lambda_2 * Kokkos::sqrt(T_new) * Kokkos::exp(-92.0 /T_new);
+
+                real_t rate_new = n * Gamma_heat - n * n * L_new;
+
+                real_t dL_dT = Lambda_1 * Kokkos::exp(-114800.0 / (T_new + 1000.0))
+                                 * (114800.0 / ((T_new + 1000.0) * (T_new + 1000.0)))
+                             + Lambda_2 * Kokkos::exp(-92.0 / T_new)
+                                 * (0.5 / Kokkos::sqrt(T_new) + Kokkos::sqrt(T_new) * 92.0 / (T_new * T_new));
+                
+                real_t drate_de = -n * n * dL_dT * temp_factor;
+
+                real_t F  = e_new - e_int - dt_sub * rate_new;
+                real_t dF = 1.0 - dt_sub * drate_de;
+
+                real_t delta = F / dF;
+                e_new -= delta;
+
+                if (Kokkos::fabs(delta) < 1.0e-8 * Kokkos::fabs(e_new)) break;
+            }
+            e_int = e_new;
             t_sub += dt_sub;
         }
 
-        // Conversion cgs to code unit
         qLoc.p = e_int * (gamma0 - 1.0);
         uLoc   = policy.primToCons(qLoc);
         Uout.at(iCell_Uout, Policy::ConsState::VarIndex::Ie_tot) = uLoc.e_tot;
