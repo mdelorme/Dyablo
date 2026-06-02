@@ -816,6 +816,7 @@ public:
       move_fields(fields);
     }
     else if (m_timestepping == TST_RK2) {
+      DYABLO_ASSERT_HOST_RELEASE(!particle_update_density, "ERROR : Rk2 not compatible with particle updates for now !");
       timers.get("RK2").start();
 
       // 1. First step of Euler : U; Unext
@@ -832,33 +833,37 @@ public:
       euler_step();
 
       // 4. Correcting
-      std::vector<UserData::FieldAccessor_FieldInfo> fields_info_in, fields_info_0, fields_info_out;
-      int nvar=0;
-      for (auto &field_name: fields) {
-        fields_info_out.push_back({field_name, nvar});        // Writing to U
-        fields_info_0.push_back({field_name+"_0", nvar});     // reading from U0
-        fields_info_in.push_back({field_name+"_next", nvar}); // reading from Unext
-        nvar++;
+      if (fields.size() > 0) {
+        std::vector<UserData::FieldAccessor_FieldInfo> fields_info_in, fields_info_0, fields_info_out;
+        int nvar=0;
+        for (auto &field_name: fields) {
+          fields_info_out.push_back({field_name, nvar});        // Writing to U
+          fields_info_0.push_back({field_name+"_0", nvar});     // reading from U0
+          fields_info_in.push_back({field_name+"_next", nvar}); // reading from Unext
+          nvar++;
+        }
+
+        timers.get("RK2_Correct").start();
+
+        auto U0    = U.getAccessor(fields_info_0);
+        auto Ustar = U.getAccessor(fields_info_in);
+        auto Uout  = U.getAccessor(fields_info_out);
+        m_foreach_cell.foreach_cell("RK2::Correct", Uout.getShape(), 
+          KOKKOS_LAMBDA(const ForeachCell::CellIndex &iCell) {
+            for (int ivar=0; ivar < nvar; ++ivar)
+              Uout.at(iCell, ivar) = 0.5 * (U0.at(iCell, ivar) + Ustar.at(iCell, ivar));
+          });
+
+
+        // 5. Cleaning up
+        for (auto &field_name: fields) {
+          U.delete_field(field_name+"_0");
+          U.delete_field(field_name+"_next");
+        }
+
+        timers.get("RK2_Correct").stop();
       }
-
-      timers.get("RK2_Correct").start();
-
-      auto U0    = U.getAccessor(fields_info_0);
-      auto Ustar = U.getAccessor(fields_info_in);
-      auto Uout  = U.getAccessor(fields_info_out);
-      m_foreach_cell.foreach_cell("RK2::Correct", Uout.getShape(), 
-        KOKKOS_LAMBDA(const ForeachCell::CellIndex &iCell) {
-          for (int ivar=0; ivar < nvar; ++ivar)
-            Uout.at(iCell, ivar) = 0.5 * (U0.at(iCell, ivar) + Ustar.at(iCell, ivar));
-        });
-
-      // 5. Cleaning up
-      for (auto &field_name: fields) {
-        U.delete_field(field_name+"_0");
-        U.delete_field(field_name+"_next");
-      }
-
-      timers.get("RK2_Correct").stop();
+      
       timers.get("RK2").stop();
     }
 
