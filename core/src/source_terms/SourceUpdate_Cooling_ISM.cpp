@@ -131,15 +131,15 @@ public:
             for (int iter=0; iter<20; ++iter){
                 real_t T_new = e_new * temp_factor;
 
-                real_t L_new = Lambda_1 * Kokkos::exp(-114800.0 / (T_new + 1000.0)) +
-                               Lambda_2 * Kokkos::sqrt(T_new) * Kokkos::exp(-92.0 /T_new);
+                real_t term1 = Lambda_1 * Kokkos::exp(-114800.0 / (T_new + 1000.0));
+                real_t term2 = Lambda_2 * Kokkos::sqrt(T_new) * Kokkos::exp(-92.0 / T_new);
+
+                real_t L_new = term1 + term2
 
                 real_t rate_new = n * Gamma_heat - n * n * L_new;
 
-                real_t dL_dT = Lambda_1 * Kokkos::exp(-114800.0 / (T_new + 1000.0))
-                                 * (114800.0 / ((T_new + 1000.0) * (T_new + 1000.0)))
-                             + Lambda_2 * Kokkos::exp(-92.0 / T_new)
-                                 * (0.5 / Kokkos::sqrt(T_new) + Kokkos::sqrt(T_new) * 92.0 / (T_new * T_new));
+                real_t dL_dT = term1 * (114800.0 / ((T_new + 1000.0) * (T_new + 1000.0)))
+                             + term2 * (0.5 / T_new + 92.0 / (T_new * T_new));
                 
                 real_t drate_de = -n * n * dL_dT * temp_factor;
 
