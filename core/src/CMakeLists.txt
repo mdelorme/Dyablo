@@ -70,6 +70,7 @@ set( ic_src
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_MHD_isodensity_vortex.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_MHD_cloud_shock_interaction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_MHD_decay.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_init_forced_turbulence.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_simple_particles.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_particle_grid.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_particles_uniform.cpp
