@@ -39,6 +39,15 @@ struct AnalyticalFormula_init_forced_turbulence_MHD : public AnalyticalFormula_b
     auto code_density = Units::code_units().getUnit<Units::Density>();
     auto rho0 = configMap.getValue<Units::Density>("turbulent_forcing", "rho0");
     rho_norm = rho0.convert_to(code_density);
+
+    const real_t Bx = configMap.getValue<real_t>("turbulent_forcing", "B0x", 1.0e-3);
+    const real_t By = configMap.getValue<real_t>("turbulent_forcing", "B0y", 0.0);
+    const real_t Bz = configMap.getValue<real_t>("turbulent_forcing", "B0z", 0.0);
+    
+    const real_t pM = 0.5 * (Bx*Bx+By*By+Bz*Bz);
+    const real_t pG = rho_norm * T_norm;
+
+    std::cout << "Beta of the plasma : " << pG / pM << std::endl;
   }
 
   using ConsState = HyperbolicPolicy_State_GLMMHD::ConsState;
