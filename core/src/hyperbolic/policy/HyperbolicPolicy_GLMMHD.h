@@ -5,6 +5,19 @@
 #include "states/State_Ops.h"
 #include "HyperbolicPolicy_Slope.h"
 
+enum MHDRiemannSolver {
+  MHDRS_LLF,
+  MHDRS_HLLD,
+};
+template<>
+inline named_enum<MHDRiemannSolver>::init_list named_enum<MHDRiemannSolver>::names()
+{
+  return{
+    {MHDRiemannSolver::MHDRS_LLF,  "llf"},
+    {MHDRiemannSolver::MHDRS_HLLD,  "hlld"},
+  };
+}
+
 namespace dyablo{
 
 /**
@@ -139,6 +152,7 @@ struct HyperbolicPolicy_GLMMHD_Params
     return {
       .ndim = configMap.getValue<int>("mesh", "ndim", 3),
       .gamma0 = configMap.getValue<real_t>("hydro","gamma0", 1.4),
+      .solver = configMap.getValue<MHDRiemannSolver>("hydro", "riemann_solver", MHDRS_HLLD),
       .smallr = configMap.getValue<real_t>("hydro", "smallr", 1e-10),
       .smallp = configMap.getValue<real_t>("hydro", "smallp", 1e-10),
       .smalle = configMap.getValue<real_t>("hydro", "smalle", 1e-5),
@@ -148,6 +162,7 @@ struct HyperbolicPolicy_GLMMHD_Params
 
   int ndim;
   real_t gamma0;
+  MHDRiemannSolver solver;
   real_t smallr;
   real_t smallp;
   real_t smalle;
@@ -358,11 +373,14 @@ public:
   }
 };
 
-class HyperbolicPolicy_RiemannSolver_GLMMHD_hlld
+class HyperbolicPolicy_RiemannSolver_GLMMHD
 {
 private:
   struct Rparams {
     real_t gamma0;
+    
+    MHDRiemannSolver solver;
+
     real_t smallr;
     real_t smallp;
     real_t smalle;
@@ -378,10 +396,11 @@ public:
   using PrimState = State::PrimState;
   using ConsState = State::ConsState;
 
-  HyperbolicPolicy_RiemannSolver_GLMMHD_hlld( const HyperbolicPolicy_GLMMHD_Params& params, const ScalarSimulationData& scalar_data_dict )
+  HyperbolicPolicy_RiemannSolver_GLMMHD( const HyperbolicPolicy_GLMMHD_Params& params, const ScalarSimulationData& scalar_data_dict )
   : rparams( 
     {
       .gamma0 = params.gamma0, 
+      .solver = params.solver,
       .smallr = params.smallr, 
       .smallp = params.smallp, 
       .smalle = params.smalle, 
@@ -395,7 +414,12 @@ public:
   {
     qL = swapComponents(qL, dir);
     qR = swapComponents(qR, dir);
-    ConsState flux = riemann_hlld(qL, qR);
+    ConsState flux {};
+    if (rparams.solver == MHDRS_HLLD)
+      flux = riemann_hlld(qL, qR);
+    else if (rparams.solver == MHDRS_LLF)
+      flux = riemann_llf(qL, qR);
+      
     flux = swapComponents(flux, dir);
     return flux;
   }
@@ -434,6 +458,93 @@ private:
         DYABLO_ASSERT_KOKKOS_DEBUG(false, "invalid component");
         return ConsState{};
     }
+  }
+
+  KOKKOS_INLINE_FUNCTION
+  ConsState riemann_llf( PrimState qleft, PrimState qright ) const
+  {
+    real_t gamma0 = rparams.gamma0;    
+    real_t c_h    = rparams.c_h / scalar_data.dt;
+
+    // GLM MHD evaluation of Bx
+    const real_t Bx   = 0.5 * (qleft.Bx + qright.Bx) - 0.5/c_h * (qright.psi - qleft.psi);
+    const real_t psi  = 0.5*(qleft.psi + qright.psi) - c_h * 0.5 * (qright.Bx - qleft.Bx); 
+
+    auto PrimtoCons = [&] (PrimState q, real_t Bx, real_t psi) -> ConsState {
+      real_t gamma0 = rparams.gamma0;
+      const real_t entho = 1 / (gamma0 - 1);
+      ConsState cons;
+      cons.rho    = q.rho;
+      cons.rho_u  = q.rho * q.u;
+      cons.rho_v  = q.rho * q.v;
+      cons.rho_w  = q.rho * q.w;
+      real_t ecin = 0.5*q.rho*(q.u*q.u+q.v*q.v+q.w*q.w);
+      cons.e_tot  = q.p * entho + ecin;
+      cons.Bx     = Bx;
+      cons.By     = q.By;
+      cons.Bz     = q.Bz;
+      cons.psi    = psi;
+      return cons;
+    };
+
+    auto computeFlux = [&](const PrimState &q, const real_t e_tot) -> ConsState {
+      ConsState res{};
+
+      res.rho   = q.rho * q.u;
+      res.rho_u = q.rho * q.u * q.u + q.p - q.Bx*q.Bx;
+      res.rho_v = q.rho * q.u * q.v - q.Bx*q.By;
+      res.rho_w = q.rho * q.u * q.w - q.Bx*q.Bz;
+      res.Bx    = q.psi;
+      res.By    = q.By*q.u - q.Bx*q.v;
+      res.Bz    = q.Bz*q.u - q.Bx*q.w;
+      res.e_tot = (e_tot + q.p) * q.u - q.Bx*(q.Bx*q.u+q.By*q.v+q.Bz*q.w);
+      res.psi   = c_h*c_h*Bx; // Warning : Bx not q.Bx !!!
+      
+      return res;
+    };
+
+    auto computeFastMagnetoAcousticSpeed = [&](const PrimState &q) {
+      const real_t gp = gamma0 * q.p;
+      const real_t B2 = Bx*Bx + q.By*q.By + q.Bz*q.Bz;
+      
+      return sqrt(0.5 * (gp + B2 + sqrt((gp + B2)*(gp + B2) - 4.0*gp*Bx*Bx)) / q.rho);
+    };
+    
+
+    // 1. Compute conservative values: uleft, uright
+    // Left variables
+    ConsState uleft{};
+    uleft = PrimtoCons(qleft, Bx, psi);
+
+    // Right variables
+    ConsState uright{};
+    uright = PrimtoCons(qright, Bx, psi);
+
+    // 2. Compute fluxes: fleft, fright
+    // Left variables
+    ConsState fleft{};
+
+    fleft = computeFlux(qleft, uleft.e_tot);
+
+    // Right variables
+    ConsState fright{};
+
+    fright = computeFlux(qright, uright.e_tot);
+
+    // 3. Comptue wave speeds depending on fast magnetosonic waves 
+    real_t cfl = computeFastMagnetoAcousticSpeed(qleft);
+    real_t cfr = computeFastMagnetoAcousticSpeed(qright);
+    real_t Sl = Kokkos::min(qleft.u, qright.u) - Kokkos::max(cfl, cfr);
+    real_t Sr = Kokkos::max(qleft.u, qright.u) + Kokkos::max(cfl, cfr);
+
+    // 4. Compute maximum signal speed: cmax = max(cl+abs(ul), cr+abs(ur))
+    real_t cmax = Kokkos::max(Sl, Sr);
+
+    // 5. Calculate final flux: 0.5 * (fleft + fright - cmax * (uright - uleft))
+    ConsState flux{};
+
+    flux = 0.5 * (fleft + fright - cmax * (uright - uleft));
+    return flux;
   }
 
   KOKKOS_INLINE_FUNCTION
@@ -1075,7 +1186,7 @@ public:
 
 class HyperbolicPolicy_GLMMHD_impl
   : public HyperbolicPolicy_State_GLMMHD,
-    public HyperbolicPolicy_RiemannSolver_GLMMHD_hlld,
+    public HyperbolicPolicy_RiemannSolver_GLMMHD,
     public HyperbolicPolicy_Slope_dynamic<HyperbolicPolicy_State_GLMMHD>,
     public HyperbolicPolicy_BoundaryConditions_GLMMHD
 {
@@ -1084,7 +1195,7 @@ private:
   using CellMetaData  = ForeachCell::CellMetaData;
   using State = HyperbolicPolicy_State_GLMMHD;
 
-  using RiemannSolver_t = HyperbolicPolicy_RiemannSolver_GLMMHD_hlld;
+  using RiemannSolver_t = HyperbolicPolicy_RiemannSolver_GLMMHD;
   using Slope_t = HyperbolicPolicy_Slope_dynamic<HyperbolicPolicy_State_GLMMHD>;
   using BoundaryConditions_t = HyperbolicPolicy_BoundaryConditions_GLMMHD;
 
