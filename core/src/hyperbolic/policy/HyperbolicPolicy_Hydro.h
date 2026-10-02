@@ -388,6 +388,7 @@ private:
   ConsState riemann_llf( PrimState qleft, PrimState qright ) const 
   {
     real_t gamma0 = rparams.gamma0;
+    real_t smallc = rparams.smallc;
 
     auto PrimtoCons = [&] (PrimState q) -> ConsState {
       real_t gamma0 = rparams.gamma0;
@@ -437,8 +438,8 @@ private:
     fright = compute_flux(uright);
 
     // 3. Compute speed of sound: cl, cr
-    real_t cl = SQRT(gamma0 * qleft.p / qleft.rho);
-    real_t cr = SQRT(gamma0 * qright.p / qright.rho);
+    real_t cl = SQRT(fmax(gamma0 * qleft.p / qleft.rho, smallc*smallc));
+    real_t cr = SQRT(fmax(gamma0 * qright.p / qright.rho, smallc*smallc));
 
     // 4. Compute maximum signal speed: cmax = max(cl+abs(ul), cr+abs(ur))
     real_t cmax = fmax(cl + abs(qleft.u), cr + abs(qright.u));
