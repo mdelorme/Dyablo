@@ -39,7 +39,7 @@ real_t ism_cooling_high_cgs(real_t T, real_t n)
 }
 
 KOKKOS_INLINE_FUNCTION
-real_t ism_cooling_low_cgs(real_t T, real_t n)
+real_t ism_cooling_low_cgs(real_t T, real_t n, real_t G0)
 {
   // T < 10035K branch, see Woldire et al. 2003, ApJ 587, 278
   real_t ne = 2.4e-3 * Kokkos::pow(T/100.0, 0.25) / 0.5;
@@ -83,7 +83,6 @@ real_t ism_cooling_low_cgs(real_t T, real_t n)
   real_t cold = cold_cII + cold_h + cold_o + cold_o_m + cold_cII_m; // Sum of all cooling contributions
 
   // Photoelectric heating, see Wolfire et al. 1995, ApJ 443, 152
-  const real_t G0 = 1.0/1.7; // Habing field in units of Draine field
   real_t param    = G0*Kokkos::sqrt(T)/(n*x);
   real_t epsilon  = 4.9e-2/(1.0 + Kokkos::pow(param/1925.0, 0.73));
   epsilon        += 3.7e-2*Kokkos::pow(T/1.0e4, 0.7)/(1.0 + param/5.0e3);
@@ -97,9 +96,9 @@ real_t ism_cooling_low_cgs(real_t T, real_t n)
 }
 
 KOKKOS_INLINE_FUNCTION
-real_t ism_net_rate_cgs(real_t T, real_t n)
+real_t ism_net_rate_cgs(real_t T, real_t n, real_t G0)
 {
-  if (T < 10035.0) return ism_cooling_low_cgs(T, n);
+  if (T < 10035.0) return ism_cooling_low_cgs(T, n, G0);
   else             return ism_cooling_high_cgs(T, n);
 }
 
@@ -117,6 +116,7 @@ private:
   real_t gamma0;
   real_t kb_code;
   real_t Mh_code;
+  real_t G0;
 
   // Cooling related : unit conversion factors
   // nH_conv   : multiplied by rho, gives n_H in cm^-3
@@ -151,7 +151,8 @@ public:
 
     mu_g        = configMap.getValue<real_t>("hydro", "mu_g");
     gamma0      = configMap.getValue<real_t>("hydro", "gamma0");
-
+    G0          = configMap.getValue<real_t>("ism_cooling", "G0", 1.0/1.7); // G0 is the UV flux compared to the one given by Habing et Draine
+                                                                            // Same convention as in Ramses
     varrel      = configMap.getValue<real_t>("ism_cooling", "varrel",     0.2);
     eps_init    = configMap.getValue<real_t>("ism_cooling", "eps_init",   1.0e-5);
     eps_floor   = configMap.getValue<real_t>("ism_cooling", "eps_floor",  1.0e-12);
@@ -186,6 +187,7 @@ public:
     real_t gamma0    = this->gamma0;
     real_t kb_code   = this->kb_code;
     real_t Mh_code   = this->Mh_code;
+    real_t G0        = this->G0;
 
     real_t nH_conv      = this->nH_conv;
     real_t rate_conv    = this->rate_conv;
@@ -219,8 +221,8 @@ public:
         // Exactly as in Ramses, see subroutine calc_temp
           real_t Temp_old = Temp;
 
-          real_t ref    = ism_net_rate_cgs(Temp, nH) * rate_conv;
-          real_t ref2   = ism_net_rate_cgs(Temp*(1.0+eps), nH) * rate_conv;
+          real_t ref    = ism_net_rate_cgs(Temp, nH, G0) * rate_conv;
+          real_t ref2   = ism_net_rate_cgs(Temp*(1.0+eps), nH, G0) * rate_conv;
           real_t dRefdT = (ref2 - ref) / (Temp*eps);
 
           if (iter == 0){
