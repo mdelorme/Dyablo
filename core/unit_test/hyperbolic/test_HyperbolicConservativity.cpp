@@ -177,8 +177,11 @@ void run_test(int ndim, std::string HyperbolicUpdate_id ) {
   std::unique_ptr<HyperbolicUpdate> updater;
   std::unique_ptr<IOManager> iomanager;
   {
-    std::string compute_dt_id = configMap.getValue<std::string>("dt", "dt_kernel", "Compute_dt_hydro");
-    compute_dt = Compute_dtFactory::make_instance("Compute_dt_hydro",
+    // Setting default values in configmap
+    std::string dt_kernel = (has_mhd ? "Compute_dt_GLMMHD" : "Compute_dt_hydro");
+    configMap.getValue<std::string>("dt", "dt_kernel", dt_kernel);
+    configMap.getValue<std::string>("hydro", "update", HyperbolicUpdate_id);
+    compute_dt = Compute_dtFactory::make_instance(dt_kernel,
                                                   configMap,
                                                   foreach_cell, 
                                                   timers);
@@ -254,6 +257,7 @@ void run_test(int ndim, std::string HyperbolicUpdate_id ) {
     real_t time = 0;
     scalar_data.set<int>("iter", 0);
     scalar_data.set<real_t>("time", time);
+    scalar_data.set<real_t>("dt", 1.0);
     iomanager->save_snapshot(U, scalar_data);
     for (int i=0; i < nsteps; ++i) {
       compute_dt->compute_dt(U, scalar_data);
