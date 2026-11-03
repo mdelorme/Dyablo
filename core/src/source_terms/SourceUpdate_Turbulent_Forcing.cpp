@@ -1,19 +1,16 @@
 #include "SourceUpdate_base.h"
 
-#include <Kokkos_Complex.hpp>
 #include <Kokkos_Random.hpp>
 #include <KokkosFFT.hpp>
 
 #include "user_data/FieldAccessor.h"
-
-using execution_space = Kokkos::DefaultExecutionSpace;
-using complex_t = Kokkos::complex<real_t>;
+#include "SourceUpdate_Turbulent_Forcing.h"
 
 namespace dyablo{
 
 namespace {
   // Helpers
-  using ComplexView = Kokkos::View<complex_t***>;
+  using execution_space = Kokkos::DefaultExecutionSpace;
   using RealView    = Kokkos::View<real_t***>;
   using GridRange   = Kokkos::MDRangePolicy<Kokkos::Rank<3>>;
 }
@@ -62,18 +59,16 @@ private:
   // Grid sizes
   int nkx, nky, nkz;
 
-  // Norms
-  real_t turbulence_norm;
-
   // Force field 
   RealView    force_field[3];
-  ComplexView force_field_k[3];
   ComplexView wiener_process[3];
   GridRange   range_policy;
 
   // Debugging tools
   bool debug_force_field;
   int ff_iteration;
+
+  ForceFieldSingleton &force_field_singleton;
 
 public:
   SourceUpdate_Turbulent_Forcing(
@@ -96,17 +91,21 @@ public:
     include_decay(configMap.getValue<bool>("turbulent_forcing", "include_decay", true)),
     include_wiener(configMap.getValue<bool>("turbulent_forcing", "include_wiener", true)),
     random_pool(configMap.getValue<uint64_t>("turbulent_forcing", "random_seed", 12345)),
-    debug_force_field(configMap.getValue<bool>("turbulent_forcing", "debug_force_field", false))
+    debug_force_field(configMap.getValue<bool>("turbulent_forcing", "debug_force_field", false)),
+    force_field_singleton(ForceFieldSingleton::get_instance())
   { 
     ff_iteration = 0;
     nkx = grid_size/2+1;
     nky = grid_size;
     nkz = (ndim == 2 ? 1 : grid_size);
 
+    force_field_singleton.ndim = ndim;
+    force_field_singleton.seed = configMap.getValue<uint64_t>("turbulent_forcing", "random_seed", 12345);
+
     for (int idim=0; idim < ndim; ++idim) {
       force_field[idim]    = RealView("force_field",       (ndim == 2 ? 1 : grid_size), grid_size, grid_size);
-      force_field_k[idim]  = ComplexView("force_field_k",  (ndim == 2 ? 1 : nkz),       nky,       nkx);
       wiener_process[idim] = ComplexView("wiener_process", (ndim == 2 ? 1 : nkz),       nky,       nkx);
+      force_field_singleton.force_field_k[idim] = ComplexView("force_field_k",  (ndim == 2 ? 1 : nkz),       nky,       nkx);
     }
     range_policy = GridRange({0,0,0},
                              {nkx, nky, ndim == 2 ? 1 : nkz});
@@ -114,10 +113,16 @@ public:
     init_forcing();
   }
 
+  // We need to destroy the singleton here
+  ~SourceUpdate_Turbulent_Forcing() {
+    for (int i=0; i < ndim; ++i)
+      force_field_singleton.force_field_k[i] = ComplexView();
+  }
+
   void init_forcing() {
-    auto ndim           = this->ndim;
+    auto ndim      = this->ndim;
     auto force_field    = this->force_field;
-    auto force_field_k  = this->force_field_k;
+    auto force_field_k  = force_field_singleton.force_field_k;
     auto wiener_process = this->wiener_process;
 
     auto grid_size = this->grid_size;
@@ -125,6 +130,8 @@ public:
     auto nkx = this->nkx;
     auto nky = this->nky;
     auto nkz = this->nkz;
+
+    std::cout << "Force field ndim = " << force_field_singleton.ndim << "; seed = " << force_field_singleton.seed << std::endl;
 
     // Initializing power spectrum and computing total power
     Kokkos::parallel_for("Forcing_Init", range_policy, 
@@ -163,7 +170,7 @@ public:
                               1.0 : 
                               (0.797*chi*chi) - (0.529*chi) + 0.568); // Fitted empirically ? Where does that come from
     const real_t OU_norm = Kokkos::sqrt(T_driv / 2.0);
-    turbulence_norm = 1.0 / (P_norm * proj_norm * OU_norm);
+    force_field_singleton.turbulence_norm = 1.0 / (P_norm * proj_norm * OU_norm);
   }
 
   template< int ndim >
@@ -180,13 +187,13 @@ public:
     ComplexView copy_ff_k("copy_for_FFT", nkz, nky, nkx);
     if (ndim == 2) {
       for (int idim=0; idim < ndim; ++idim) {
-        Kokkos::deep_copy(copy_ff_k, force_field_k[idim]);
+        Kokkos::deep_copy(copy_ff_k, force_field_singleton.force_field_k[idim]);
         KokkosFFT::irfft2(exec_space, copy_ff_k, force_field[idim]);
       }
     }
     else {
       for (int idim=0; idim < ndim; ++idim) {
-        Kokkos::deep_copy(copy_ff_k, force_field_k[idim]);
+        Kokkos::deep_copy(copy_ff_k, force_field_singleton.force_field_k[idim]);
         KokkosFFT::irfftn(exec_space, copy_ff_k, force_field[idim], {-3, -2, -1});
       }
     }
@@ -233,7 +240,7 @@ public:
     real_t dt = scalar_data.get<real_t>("dt");
 
     auto grid_size     = this->grid_size;
-    auto force_field_k = this->force_field_k;
+    auto force_field_k = force_field_singleton.force_field_k;
     auto dW            = this->wiener_process;
 
     auto include_decay  = this->include_decay;
@@ -278,6 +285,7 @@ public:
           }
         }
 
+        // Eq. (1) in Brucy 2024
         for (auto idim = 0; idim < ndim; ++idim) {
           const complex_t decaying_turbulence = include_decay * (force_field_k[idim](k, j, i) * dt / T_driv);
           force_field_k[idim](k, j, i) += added_turbulence[idim] - decaying_turbulence;
@@ -322,7 +330,7 @@ public:
     auto Uout = U.getAccessor(fields_out);
     auto force_field = this->force_field;
 
-    const real_t norm_factor = turbulence_norm * turbulence_rms;
+    const real_t norm_factor = this->force_field_singleton.turbulence_norm * turbulence_rms;
 
     foreach_cell.foreach_cell("add_turbulent_forcing", Uout.getShape(),
       KOKKOS_LAMBDA(const ForeachCell::CellIndex& iCell)
