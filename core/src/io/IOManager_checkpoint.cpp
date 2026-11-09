@@ -6,6 +6,8 @@
 #include "utils/io/HDF5ViewWriter.h"
 #include "userdata_utils.h"
 
+#include "source_terms/SourceUpdate_Turbulent_Forcing.h"
+
 namespace dyablo { 
 
 class ConfigMap_unchecked : public ConfigMap
@@ -79,6 +81,22 @@ public:
       {
         hdf5_file.write_scalar(std::string("scalar_data/")+name, val);
       });
+
+      // Writing force field if necessary
+      auto &force_field_singleton = ForceFieldSingleton::get_instance();
+      if (force_field_singleton.active) {
+        std::string dim[3] {"X", "Y", "Z"};
+        for (int i=0; i < force_field_singleton.ndim; ++i) {
+          ComponentIndex3D dir = static_cast<ComponentIndex3D>(i);
+          auto real_part = force_field_singleton.complex_to_real_view(dir, ForceFieldSingleton::IREAL);
+          auto imag_part = force_field_singleton.complex_to_real_view(dir, ForceFieldSingleton::IIMAG);
+          hdf5_file.write_table(std::string("force_field/force_field_real_") + dim[dir], real_part);
+          hdf5_file.write_table(std::string("force_field/force_field_imag_") + dim[dir], imag_part);
+        
+        }
+        hdf5_file.write_scalar("force_field/seed", force_field_singleton.seed);
+        hdf5_file.write_scalar("force_field/turbulence_norm", force_field_singleton.turbulence_norm);
+      }
     }
 
     // Write .ini file

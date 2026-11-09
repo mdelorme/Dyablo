@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdexcept>
 #include <string>
 
 #include <Kokkos_Core.hpp>
@@ -90,6 +91,89 @@ public:
     H5Gclose(group_id);
     H5Pclose(dataset);
     H5Sclose(filespace);
+  }
+
+  /**
+   * Writes a single version of a table using process 0. 
+   * This is meant for non distributed tables ! If you want to write distributed Kokkos views
+   * use `collective_write` instead
+   *
+   * @tparam View_t a Kokkos::View with LayoutLeft
+   * @param varpath the name in the dataset inside the HDF5 file
+   * @param data a Kokkos::View containing the data to write.
+   */
+  template< typename View_t >
+  void write_table( const std::string& varpath, const View_t& data)
+  {
+    static_assert( std::is_same_v< typename View_t::array_layout, Kokkos::LayoutLeft >, "View is not LayoutLeft" );
+   
+    int view_rank = View_t::rank;
+    std::vector<hsize_t> extents(view_rank);
+    for (int i=0; i < view_rank; i++)
+      extents[i] = data.extent(view_rank-1-i);
+
+    hid_t type_id = hdf5_type_id<typename View_t::value_type>();
+
+    hid_t memspace;
+    {
+      memspace = H5Screate_simple(view_rank, extents.data(), nullptr);
+    }
+
+    hid_t group_id;
+    std::string varname;
+    {
+      auto slash_pos = varpath.find_last_of('/');
+      
+      std::string group_path;
+      if( slash_pos != std::string::npos )
+      {
+        group_path = varpath.substr( 0, slash_pos );
+        varname = varpath.substr( slash_pos+1 );
+      }
+      else
+      {
+        group_path = "";
+        varname = varpath;
+      }
+
+      group_id = get_group(group_path);  
+    }
+
+    hid_t filespace;
+    {
+      filespace = H5Screate_simple(view_rank, extents.data(), nullptr);
+    }
+    
+    hid_t dataset;
+    {
+      hid_t dataset_properties = H5Pcreate(H5P_DATASET_CREATE);
+      dataset = H5Dcreate2(group_id, varname.c_str(), type_id, filespace, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+      H5Pclose(dataset_properties);
+    }
+
+    {
+      hid_t write_properties = H5Pcreate(H5P_DATASET_XFER);
+      #ifdef DYABLO_USE_MPI
+        H5Pset_dxpl_mpio(write_properties, H5FD_MPIO_INDEPENDENT);
+      #endif
+      #ifdef HDF5_IS_CUDA_AWARE
+      {
+        Kokkos::fence();
+        H5Dwrite(dataset, type_id, memspace, filespace, H5P_DEFAULT, data.data());
+      }
+      #else
+      {
+        auto data_host = Kokkos::create_mirror_view( data );
+        Kokkos::deep_copy( data_host, data );
+        H5Dwrite(dataset, type_id, memspace, filespace, H5P_DEFAULT, data_host.data());
+      }
+      #endif
+    }
+
+    H5Dclose(dataset);
+    if( group_id != m_hdf5_file )
+      H5Gclose(group_id);
+    H5Sclose(memspace);
   }
 
   /**
@@ -184,7 +268,6 @@ public:
       #endif
       #ifdef HDF5_IS_CUDA_AWARE
       {
-        Kokkos::fence();
         H5Dwrite(dataset, type_id, memspace, filespace, write_properties, data.data());
       }
       #else
