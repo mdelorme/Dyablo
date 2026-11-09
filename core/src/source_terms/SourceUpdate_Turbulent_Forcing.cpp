@@ -11,7 +11,7 @@ namespace dyablo{
 namespace {
   // Helpers
   using execution_space = Kokkos::DefaultExecutionSpace;
-  using RealView    = Kokkos::View<real_t***>;
+  using RealView    = Kokkos::View<real_t***, Kokkos::LayoutLeft>;
   using GridRange   = Kokkos::MDRangePolicy<Kokkos::Rank<3>>;
 }
 
@@ -56,9 +56,6 @@ private:
   // Random number generator
   Kokkos::Random_XorShift64_Pool<execution_space> random_pool;
 
-  // Grid sizes
-  int nkx, nky, nkz;
-
   // Force field 
   RealView    force_field[3];
   ComplexView wiener_process[3];
@@ -95,9 +92,13 @@ public:
     force_field_singleton(ForceFieldSingleton::get_instance())
   { 
     ff_iteration = 0;
-    nkx = grid_size/2+1;
-    nky = grid_size;
-    nkz = (ndim == 2 ? 1 : grid_size);
+    int nkx = grid_size/2+1;
+    int nky = grid_size;
+    int nkz = (ndim == 2 ? 1 : grid_size);
+
+    force_field_singleton.nkx = nkx;
+    force_field_singleton.nky = nky;
+    force_field_singleton.nkz = nkz;
 
     force_field_singleton.ndim = ndim;
     force_field_singleton.seed = configMap.getValue<uint64_t>("turbulent_forcing", "random_seed", 12345);
@@ -120,16 +121,17 @@ public:
   }
 
   void init_forcing() {
+
+    // No initialization if the force-field is already active
+    // eg when restarting a simulation
+    if (force_field_singleton.active)
+      return;
+
     auto ndim      = this->ndim;
     auto force_field    = this->force_field;
     auto force_field_k  = force_field_singleton.force_field_k;
-    auto wiener_process = this->wiener_process;
 
     auto grid_size = this->grid_size;
-
-    auto nkx = this->nkx;
-    auto nky = this->nky;
-    auto nkz = this->nkz;
 
     std::cout << "Force field ndim = " << force_field_singleton.ndim << "; seed = " << force_field_singleton.seed << std::endl;
 
@@ -171,19 +173,23 @@ public:
                               (0.797*chi*chi) - (0.529*chi) + 0.568); // Fitted empirically ? Where does that come from
     const real_t OU_norm = Kokkos::sqrt(T_driv / 2.0);
     force_field_singleton.turbulence_norm = 1.0 / (P_norm * proj_norm * OU_norm);
+    force_field_singleton.active = true;
   }
 
   template< int ndim >
   inline void ifft() {
     auto exec_space = execution_space();
 
+    int nkx = force_field_singleton.nkx;
+    int nky = force_field_singleton.nky;
+    int nkz = force_field_singleton.nkz;
+    
     /**
      * Copying input force-field to avoid modification
      * This is because input is not guaranteed to be const
      * when applying complex to real transformations.
      * See this issue : https://github.com/kokkos/kokkos-fft/issues/148
      **/
-
     ComplexView copy_ff_k("copy_for_FFT", nkz, nky, nkx);
     if (ndim == 2) {
       for (int idim=0; idim < ndim; ++idim) {
