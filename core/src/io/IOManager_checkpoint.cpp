@@ -40,7 +40,8 @@ public:
         foreach_cell.get_amr_mesh(), 
         timers,
         configMap.getValue<std::string>("output", "outputDir", "./"),
-        configMap.getValue<std::string>("output", "outputPrefix", "output")
+        configMap.getValue<std::string>("output", "outputPrefix", "output"),
+        configMap.getValue<int>("run", "iter_start", 0)
       })
   {}
   void save_snapshot( const UserData& U, ScalarSimulationData& scalar_data )
@@ -106,6 +107,7 @@ public:
       configMap_copy.set( "run", "tstart", time); 
       configMap_copy.set( "run", "iter_start", iter);
       configMap_copy.set( "run", "initial_conditions", "restart" );
+      configMap_copy.set( "run", "last_iter_start", pdata->last_iter_start);
       configMap_copy.set( "restart", "filename", filename.str()+".h5");
 
       std::ofstream ini_file(filename.str()+".ini");
@@ -118,6 +120,7 @@ public:
     AMRmesh& pmesh;
     Timers& timers;
     std::string outputDir, outputPrefix;
+    int last_iter_start;
   };
 private:
   std::unique_ptr<Data> pdata;

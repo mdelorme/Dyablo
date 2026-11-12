@@ -56,6 +56,9 @@ private:
   // Random number generator
   Kokkos::Random_XorShift64_Pool<execution_space> random_pool;
 
+  // Restart info for the RNG
+  int last_iter_start, iter_start;
+
   // Force field 
   RealView    force_field[3];
   ComplexView wiener_process[3];
@@ -88,6 +91,8 @@ public:
     include_decay(configMap.getValue<bool>("turbulent_forcing", "include_decay", true)),
     include_wiener(configMap.getValue<bool>("turbulent_forcing", "include_wiener", true)),
     random_pool(configMap.getValue<uint64_t>("turbulent_forcing", "random_seed", 12345)),
+    last_iter_start(configMap.getValue<int>("run", "last_iter_start", 0)),
+    iter_start(configMap.getValue<int>("run", "iter_start", 0)),
     debug_force_field(configMap.getValue<bool>("turbulent_forcing", "debug_force_field", false)),
     force_field_singleton(ForceFieldSingleton::get_instance())
   { 
@@ -96,22 +101,24 @@ public:
     int nky = grid_size;
     int nkz = (ndim == 2 ? 1 : grid_size);
 
-    force_field_singleton.nkx = nkx;
-    force_field_singleton.nky = nky;
-    force_field_singleton.nkz = nkz;
-
-    force_field_singleton.ndim = ndim;
     force_field_singleton.seed = configMap.getValue<uint64_t>("turbulent_forcing", "random_seed", 12345);
 
     for (int idim=0; idim < ndim; ++idim) {
       force_field[idim]    = RealView("force_field",       (ndim == 2 ? 1 : grid_size), grid_size, grid_size);
       wiener_process[idim] = ComplexView("wiener_process", (ndim == 2 ? 1 : nkz),       nky,       nkx);
-      force_field_singleton.force_field_k[idim] = ComplexView("force_field_k",  (ndim == 2 ? 1 : nkz),       nky,       nkx);
     }
     range_policy = GridRange({0,0,0},
                              {nkx, nky, ndim == 2 ? 1 : nkz});
 
-    init_forcing();
+    // Force field has not been initialized yet
+    if (!force_field_singleton.active) {
+      ForceFieldSingleton::init(ndim, grid_size);
+      init_forcing();
+    }
+    else {
+      // Force field is already read from restart, we only replay the drawing of random values
+      replay_random_drawings();
+    }
   }
 
   // We need to destroy the singleton here
@@ -121,9 +128,6 @@ public:
   }
 
   void init_forcing() {
-
-    // No initialization if the force-field is already active
-    // eg when restarting a simulation
     if (force_field_singleton.active)
       return;
 
@@ -174,6 +178,26 @@ public:
     const real_t OU_norm = Kokkos::sqrt(T_driv / 2.0);
     force_field_singleton.turbulence_norm = 1.0 / (P_norm * proj_norm * OU_norm);
     force_field_singleton.active = true;
+  }
+
+  void replay_random_drawings() {
+    std::cout << "Restarting turbulence. Replaying random drawings from iter #" << last_iter_start << " to #" << iter_start << std::endl;
+
+    auto& random_pool = this->random_pool;
+    auto ndim = this->ndim;
+    int iter_start = last_iter_start;
+    int iter_end   = iter_start;
+    Kokkos::parallel_for("replaying random state", range_policy, KOKKOS_LAMBDA
+        (const int i, const int j, const int k) {
+          for (int ii=iter_start; ii<iter_end; ++ii) {
+            for (int idim=0; idim < ndim; ++idim) {
+              auto generator = random_pool.get_state();
+              generator.normal(0.0, 1.0);
+              generator.drand();
+              random_pool.free_state(generator);
+            }
+          }
+        });
   }
 
   template< int ndim >
