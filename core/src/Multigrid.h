@@ -215,10 +215,20 @@ public:
       this->send_device.clear();
       this->send_host.clear();
     #endif
+    this->local_send = Buffer_t();
+    this->local_recv = Buffer_t();
   }
   // Core
   void irecv(const Buffer_t& recv_data, int rank, int tag)
   {
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    // Local comm
+    if (rank == mpi_rank)
+    {
+      this->local_recv = recv_data;
+      return;
+    }
+    // Remote comm
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
     #ifdef MPI_IS_CUDA_AWARE 
@@ -232,6 +242,14 @@ public:
   }
   void isend(const Buffer_t& send_data, int rank, int tag)
   {
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    // Local comm
+    if (rank == mpi_rank)
+    {
+      this->local_send = send_data;
+      return;
+    }
+    // Remote comm
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
     #ifdef MPI_IS_CUDA_AWARE 
@@ -245,6 +263,14 @@ public:
 
   void irecv_persist(const Buffer_t& recv_data, int rank, int tag = 0)
   {
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    // Local comm
+    if (rank == mpi_rank)
+    {
+      this->local_recv = recv_data;
+      return;
+    }
+    // Remote comm
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
     #ifdef MPI_IS_CUDA_AWARE 
@@ -258,6 +284,14 @@ public:
   }
   void isend_persist(const Buffer_t& send_data, int rank, int tag = 0)
   {
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    // Local comm
+    if (rank == mpi_rank)
+    {
+      this->local_send = send_data;
+      return;
+    }
+    // Remote comm
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
     #ifdef MPI_IS_CUDA_AWARE 
@@ -316,7 +350,6 @@ public:
   void irecv_persist(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
@@ -324,10 +357,7 @@ public:
         continue;
 
       auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
-      if (rank == mpi_rank)
-        this->local_recv = recv_buffer;
-      else
-        this->irecv_persist(recv_buffer, rank, tag);
+      this->irecv_persist(recv_buffer, rank, tag);
     }
   }
 
@@ -347,7 +377,6 @@ public:
   void isend_persist(const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
@@ -355,10 +384,7 @@ public:
         continue;
 
       auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
-      if (rank == mpi_rank)
-        this->local_send = send_buffer;
-      else
-        this->isend_persist(send_buffer, rank, tag);
+      this->isend_persist(send_buffer, rank, tag);
     }
   }
 
@@ -383,7 +409,12 @@ public:
 
   void waitall()
   {
-    // Only waitall on remote comms. Self-rank comms are deep_copies launched in startall()
+    // Local copy
+    DYABLO_ASSERT_HOST_DEBUG(this->local_recv.size() == this->local_send.size(), "local send and recv should be the same");
+    if (this->local_recv.size() > 0)
+      Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), this->local_recv, this->local_send);
+
+    // Remote comm
     this->mpi_comm.MPI_Waitall(this->mpi_requests.size(), this->mpi_requests.data());
     #ifndef MPI_IS_CUDA_AWARE 
       for (size_t i = 0; i < this->recv_device.size(); i++)
@@ -391,14 +422,22 @@ public:
         Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), this->recv_device[i], this->recv_host[i]);
       }
     #endif
-    mpi_requests.clear();
-    send_host.clear();
-    recv_host.clear();
-    recv_device.clear();  
+    this->local_send = Buffer_t();
+    this->local_recv = Buffer_t();
+    this->mpi_requests.clear();
+    this->send_host.clear();
+    this->recv_host.clear();
+    this->recv_device.clear();  
   }
 
   void waitall_persist()
   {
+    // Local copy
+    DYABLO_ASSERT_HOST_DEBUG(this->local_recv.size() == this->local_send.size(), "local send and recv should be the same");
+    if (this->local_recv.size() > 0)
+      Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), this->local_recv, this->local_send);
+
+    // Remote comm
     this->mpi_comm.MPI_Waitall(this->mpi_requests.size(), this->mpi_requests.data());
     #ifndef MPI_IS_CUDA_AWARE 
       for (size_t i = 0; i < this->recv_device.size(); i++)
