@@ -432,12 +432,7 @@ public:
 
   void waitall_persist()
   {
-    // Local copy
-    DYABLO_ASSERT_HOST_DEBUG(this->local_recv.size() == this->local_send.size(), "local send and recv should be the same");
-    if (this->local_recv.size() > 0)
-      Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), this->local_recv, this->local_send);
-
-    // Remote comm
+    // Remote comms only: local copies already done in startall()
     this->mpi_comm.MPI_Waitall(this->mpi_requests.size(), this->mpi_requests.data());
     #ifndef MPI_IS_CUDA_AWARE 
       for (size_t i = 0; i < this->recv_device.size(); i++)
@@ -3938,13 +3933,13 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     if (n == 0)
       Kokkos::fence();
     else // Copy to the correct buffer location for MPI comm (first reordered field is already at the right place)
-      Kokkos::deep_copy(send_buffer, target_send);
+      Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), send_buffer, target_send);
 
     uniform_grids.exchange_coarse_to_unigrid();
     // Copy field to right location
     auto target_recv = Kokkos::subview(recv_data, std::make_pair((N-1-n)*total_recv_count, (N-n)*total_recv_count));
     if (n != (N - 1)) // Need to move data from recv buffer to actual location after MPI comm (last reordered field does not need to move)
-      Kokkos::deep_copy(target_recv, recv_buffer);
+      Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), target_recv, recv_buffer);
   }
 
   const int ntasks = uniform_grids.ntasks_at_level(level_grid_max);
