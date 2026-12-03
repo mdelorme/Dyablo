@@ -523,9 +523,9 @@ public:
     }
     
     // TODO: Maybe keep two buffers for indices, but only one for data, with size uniform_grid_max + send_from_amr?
-    Kokkos::View<int*> send_indices("send_indices", ncells_tot_coarse);
+    Kokkos::View<uint32_t*> send_indices("send_indices", ncells_tot_coarse);
     Kokkos::View<real_u_t*> send_data("send_data", ncells_tot_coarse*max_tmp_fields);
-    Kokkos::View<int*> recv_indices("recv indices", ncells_tot_unigrid);
+    Kokkos::View<uint32_t*> recv_indices("recv indices", ncells_tot_unigrid);
     Kokkos::View<real_u_t*> buffer_data("recv data", ncells_buffer);
     this->send_indices = send_indices;
     this->send_data = send_data;
@@ -1580,7 +1580,7 @@ public:
     return this->uniform_grids[level];
   }
 
-  Kokkos::View<int*> get_buffer_indices(const uint32_t count) const
+  Kokkos::View<uint32_t*> get_buffer_indices(const uint32_t count) const
   {
     DYABLO_ASSERT_KOKKOS_DEBUG(count <= this->recv_indices.size(), "Cannot require more than grid size");
     return Kokkos::subview(this->recv_indices, std::make_pair(0u, count));
@@ -2429,8 +2429,8 @@ public:
     const int total_send_count = nbOcts * nbCellsPerBlock;
     auto send_indices = Kokkos::subview(this->send_indices, std::make_pair(0, total_send_count));
     auto recv_indices = this->get_buffer_indices(total_recv_count);
-    const int32_t ncells_1d_tot = 1 << level_grid_max;
-    const int32_t ncells_1d = ncells_1d_tot / ntasks_1d;
+    const uint32_t ncells_1d_tot = 1 << level_grid_max;
+    const uint32_t ncells_1d = ncells_1d_tot / ntasks_1d;
 
     Kokkos::parallel_for("Unigrid indices", total_send_count, 
       KOKKOS_LAMBDA( const uint32_t index)
@@ -2443,12 +2443,12 @@ public:
       uint32_t iOct_i = send_octs(iOct_raw);
       auto iOct = iter_space_level.getOct(iOct_i);
       auto lc = lmesh.get_logical_coords(iOct);
-      const int32_t ix = (b*lc[IX] + i) % ncells_1d;
-      const int32_t iy = (b*lc[IY] + j) % ncells_1d;  
-      const int32_t iz = (b*lc[IZ] + k) % ncells_1d;
+      const uint32_t ix = (b*lc[IX] + i) % ncells_1d;
+      const uint32_t iy = (b*lc[IY] + j) % ncells_1d;  
+      const uint32_t iz = (b*lc[IZ] + k) % ncells_1d;
       send_indices(index) = ix + ncells_1d*(iy + ncells_1d*iz);
     });
-    MPI_exchange<int> exchange_int(mpi_comm);
+    MPI_exchange<uint32_t> exchange_int(mpi_comm);
     Kokkos::fence();
     exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes);
     exchange_int.waitall();
@@ -2485,7 +2485,7 @@ public:
     auto subview = Kokkos::subview(this->send_data, std::make_pair(0, count*N));
     return subview;
   };
-  Kokkos::View<int*> get_indices_recv_from_amr() 
+  Kokkos::View<uint32_t*> get_indices_recv_from_amr() 
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_indices_recv_from_amr should not be called for single rank");
@@ -2541,7 +2541,7 @@ private:
   std::vector<int> offset_level_exchange;
   std::vector<std::array<int,27>> neighbouring_ranks_per_level; // Neighbour ranks
   std::vector<int> recv_sizes, send_sizes; // Size offsets for ranks of cells in Ugrid at level_max
-  Kokkos::View<int*> recv_indices, send_indices;
+  Kokkos::View<uint32_t*> recv_indices, send_indices;
   Kokkos::View<int*> send_octs; // Used for coarse to distributed Unigrid to keep track of which octs are sent
   Kokkos::View<real_u_t*> buffer_data, send_data;
   // TODO: Find a way to connect the stencils to the theory implementation 
