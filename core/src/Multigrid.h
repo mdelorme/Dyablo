@@ -316,14 +316,18 @@ public:
   void irecv_persist(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
-      if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
-      {
-        auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
+      if( recv_sizes_offsets[rank] >= recv_sizes_offsets[rank+1] )
+        continue;
+
+      auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
+      if (rank == mpi_rank)
+        this->local_recv = recv_buffer;
+      else
         this->irecv_persist(recv_buffer, rank, tag);
-      }
     }
   }
 
@@ -343,25 +347,35 @@ public:
   void isend_persist(const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
-      if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
-      {
-        auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
+      if( send_sizes_offsets[rank] >= send_sizes_offsets[rank+1] )
+        continue;
+
+      auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
+      if (rank == mpi_rank)
+        this->local_send = send_buffer;
+      else
         this->isend_persist(send_buffer, rank, tag);
-      }
     }
   }
 
   void startall()
   {
+    // Local copy
+    DYABLO_ASSERT_HOST_DEBUG(this->local_recv.size() == this->local_send.size(), "local send and recv should be the same");
+    if (this->local_recv.size() > 0)
+      Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), this->local_recv, this->local_send);
+
+    // Remote comm
     if(this->mpi_requests.size() == 0) return;
 
     #ifndef MPI_IS_CUDA_AWARE 
     for (size_t i = 0; i < this->send_host.size(); i++)
     {
-      Kokkos::deep_copy(this->send_host[i], this->send_device[i]);
+      Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), this->send_host[i], this->send_device[i]);
     }
     #endif
     this->mpi_comm.MPI_Startall(this->mpi_requests.size(), this->mpi_requests.data());
@@ -369,11 +383,12 @@ public:
 
   void waitall()
   {
+    // Only waitall on remote comms. Self-rank comms are deep_copies launched in startall()
     this->mpi_comm.MPI_Waitall(this->mpi_requests.size(), this->mpi_requests.data());
     #ifndef MPI_IS_CUDA_AWARE 
       for (size_t i = 0; i < this->recv_device.size(); i++)
       {
-        Kokkos::deep_copy(this->recv_device[i], this->recv_host[i]);
+        Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), this->recv_device[i], this->recv_host[i]);
       }
     #endif
     mpi_requests.clear();
@@ -387,11 +402,14 @@ public:
     this->mpi_comm.MPI_Waitall(this->mpi_requests.size(), this->mpi_requests.data());
     #ifndef MPI_IS_CUDA_AWARE 
       for (size_t i = 0; i < this->recv_device.size(); i++)
-        Kokkos::deep_copy(this->recv_device[i], this->recv_host[i]);
+        Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), this->recv_device[i], this->recv_host[i]);
     #endif  
   }
 
 private:
+  // Self-rank comms are deep copies
+  Buffer_t local_recv, local_send;
+  // Remote rank comms
   std::vector<Buffer_t> recv_device, send_device;
   std::vector<HostBuffer_t> send_host, recv_host;
   std::vector<MPI_Request_t> mpi_requests;
@@ -580,7 +598,7 @@ public:
     for (int level = level_min; level <= level_max; level++)
     {
       auto mask_view = Kokkos::subview(uniform_grids[level], Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(uint8_t(Mask), uint8_t(Mask_coarse+1)));
-      Kokkos::deep_copy(mask_view, minus_one);
+      Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), mask_view, minus_one);
     }
   }
 
@@ -790,10 +808,6 @@ public:
     this->comm_scatter[level].waitall_persist();
   }
 
-  void finalise_exchange_unigrid_to_coarse(const int level)
-  {
-    this->comm_unigrid_to_coarse.waitall_persist();
-  }
   void exchange_coarse_to_unigrid()
   {
     this->comm_coarse_to_unigrid.startall();
