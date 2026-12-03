@@ -629,7 +629,7 @@ public:
   void reset_mask()
   {
     constexpr real_u_t minus_one = -1.;
-    for (int level = level_min; level <= level_max; level++)
+    for (int level = level_max; level >= level_min; level--)
     {
       auto mask_view = Kokkos::subview(uniform_grids[level], Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(uint8_t(Mask), uint8_t(Mask_coarse+1)));
       Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), mask_view, minus_one);
