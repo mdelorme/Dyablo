@@ -35,6 +35,7 @@ set( plugins_src
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_density.cpp    
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_downflows.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_Schmidt.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_Jeans_length.cpp   
     ${CMAKE_CURRENT_SOURCE_DIR}/particles/ParticleUpdate_tracers_move.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/particles/ParticleUpdate_NGP_move.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/particles/ParticleUpdate_NGP_density.cpp
