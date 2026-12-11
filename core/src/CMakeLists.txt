@@ -28,6 +28,7 @@ set( plugins_src
     ${CMAKE_CURRENT_SOURCE_DIR}/compute_dt/Compute_dt_cosmology.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/compute_dt/Compute_dt_particle_velocity.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/compute_dt/Compute_dt_parabolic.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/compute_dt/Compute_dt_freefall.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/compute_dt/Compute_dt_rad.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_second_derivative_error.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_pseudo_gradient.cpp
@@ -66,7 +67,6 @@ set( ic_src
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_heat_conduction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_init_decay.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_init_forced_turbulence.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_collapse.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_orszag_tang.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_MHD_blast.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_MHD_rotor.cpp
