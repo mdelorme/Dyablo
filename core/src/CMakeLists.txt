@@ -50,6 +50,7 @@ set( plugins_src
     ${CMAKE_CURRENT_SOURCE_DIR}/source_terms/SourceUpdate_GLM.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/io/derived_fields/DerivedFields_divB.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/io/derived_fields/DerivedFields_ISM.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/io/derived_fields/DerivedFields_collapse.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source_terms/SourceUpdate_Photons_Beam.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source_terms/SourceUpdate_Turbulent_Forcing.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source_terms/SourceUpdate_Schmidt_h_terms.cpp
@@ -66,6 +67,7 @@ set( ic_src
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_double_mach.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_heat_conduction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_init_decay.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_collapse.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/hydro/InitialConditions_init_forced_turbulence.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_orszag_tang.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/mhd/InitialConditions_MHD_blast.cpp
